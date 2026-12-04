@@ -51,7 +51,7 @@ const answer = (cmd, args) => {
       if (window.__saveFail) throw new Error("ほかの場所で設定が変更されています");
       if (args.base !== String(rev)) throw new Error("rev mismatch " + args.base);
       cfg = args.config; rev++; return { rev: String(rev) };
-    case "onboard": return { name: window.__obName || "G502 HERO Gaming Mouse", kind: "マウス",
+    case "onboard": return { macroOk: true, name: window.__obName || "G502 HERO Gaming Mouse", kind: "マウス",
       factory: window.__obFactory || [{ type: "mouse", buttons: 1 }, { type: "mouse", buttons: 2 }], unit: "2C3D4E5F", protected: null, mode: 1, current: 1, buttonCount: 2, hasLights: true,
       profiles: [{ number: 1, sector: 1, name: "", reportRateMs: 1, defaultDpi: 0, dpi: [800, 1600],
         leds: [{ type: "breathing", color: [0, 220, 255], period: 8000, intensity: 0 }, { type: "other", id: 4 }],
@@ -81,7 +81,10 @@ const answer = (cmd, args) => {
     case "readSlot": if (args.slot !== 1) throw new Error("slot " + args.slot); return { hex: "AB12" };
     case "setLed": window.__led = args; return answer("onboard", {});
     case "setButton": window.__btn = args; return answer("onboard", {});
+    case "setButtonMacro": window.__obMacro = args; return answer("onboard", {});
     case "adminState": return { task: !!window.__adminTask, startup: window.__startup !== false || !!window.__adminTask, running: true, elevated: !!window.__adminTask, possible: true };
+    case "adminApps": return { apps: window.__aaApps || [] };
+    case "setAdminApps": window.__aaApps = args.apps; return { apps: args.apps };
     case "setStartup": window.__startup = args.on; if (!args.on) window.__adminTask = false; return { message: "ok" };
     case "setAdmin": window.__adminTask = args.on; return { message: "ok" };
     case "testCombo":
@@ -227,8 +230,8 @@ await page.waitForFunction(() => document.querySelector("#saveMsg").textContent.
 check(!(await page.evaluate(() => "0A1B2C3D" in window.__savedDevices())), "removing every per-key value removes the setting");
 // Layouts: the Japanese layout from the keyboard's code, others by hand; unknown keys learn a press.
 await page.waitForSelector('[data-kid="0A1B2C3D|64"]');
-check((await page.textContent('select[data-klayout="0A1B2C3D"]')).includes("自動（日本語配列、0x0a）"), "the layout is chosen from the keyboard's code");
-await page.click('summary:has-text("絵に無いキー番号")');
+check((await page.textContent('select[data-klayout="0A1B2C3D"]')).includes("自動・日本語配列・0x0a"), "the layout is chosen from the keyboard's code");
+await page.click('summary:has-text("絵にないキー番号")');
 check((await page.locator('.chip[data-kid="0A1B2C3D|57"]').count()) === 1, "keys the drawing lacks are listed");
 await page.selectOption('select[data-klayout="0A1B2C3D"]', "iso");
 check((await page.locator('.kc.unk').count()) === 2 && (await page.locator('[data-kid="0A1B2C3D|64"]').count()) === 0, "the ISO drawing marks keys with unknown numbers");
@@ -290,7 +293,7 @@ await page.waitForFunction(() => document.querySelector('[data-kmcheckmsg="0A1B2
 await page.keyboard.press("KeyA");
 await page.waitForFunction(() => document.querySelector('[data-kmcheckmsg="0A1B2C3D"]').textContent.includes("テンキーの 8"));
 await page.click('button:has-text("このキーはない")');
-await page.waitForFunction(() => document.querySelector('[data-kmcheckmsg="0A1B2C3D"]').textContent.includes("覚えました（1 キー）"));
+await page.waitForFunction(() => document.querySelector('[data-kmcheckmsg="0A1B2C3D"]').textContent.includes("1 キーを覚えました"));
 check(JSON.stringify(await page.evaluate(() => window.__kmPhases)) === '["start","stop","start","ok","learn","learned"]' && (await page.evaluate(() => draft.verified_keyboards.join())) === "C363", "a passed check records the model and the keyboard is put back each time");
 check(JSON.stringify(await page.evaluate(() => window.__learned)) === '{"Numpad7":96}' && (await page.evaluate(() => draft.keyboard_keys.C363.Numpad7)) === "60", "a learned key number is recorded for the model");
 await page.click('[data-pick="rmFrom"]');
@@ -334,7 +337,7 @@ check((await page.inputValue("#rmFrom")) === "", "the form empties after adding"
 await page.selectOption("#rmKind", "off");
 await page.selectOption("#rmFrom", "A");
 await page.click("#rmAdd");
-check((await page.textContent("#editor")).includes("A → 無効（何も起きない）"), "a key can be turned off");
+check((await page.textContent("#editor")).includes("A → 無効"), "a key can be turned off");
 check((await page.evaluate(() => draft.profiles[0].remap.A)) === "Disabled", "a turned-off key is saved as Disabled");
 await page.click('[data-rmkey="A|"]');
 // A key can play a macro: record it right there.
@@ -343,7 +346,7 @@ await page.selectOption("#rmFrom", "F13");
 await page.click('[data-mrec="rm|F13"]');
 await page.keyboard.press("KeyA");
 await page.click('[data-mrec="rm|F13"]');
-check((await page.textContent("#editor")).includes("F13 → マクロ（1 回押す"), "a recorded macro is listed under the key");
+check((await page.textContent("#editor")).includes("F13 → マクロ：1 回押す"), "a recorded macro is listed under the key");
 await page.click("#saveBtn");
 await page.waitForFunction(() => document.querySelector("#saveMsg").textContent.includes("保存しました"));
 const savedKeys = await page.evaluate(() => window.__savedCfg().profiles[0]);
@@ -405,7 +408,7 @@ await page.evaluate(() => { status.profile_id = "desktop"; status.profile_name =
 // Dry run shows the key sequence without sending anything.
 await page.click('button[data-gtest="1B2C3D4E|G1"]');
 await page.waitForSelector(".gk .testout");
-check((await page.textContent(".gk .testout")).includes("長押ししたときに") && (await page.textContent(".gk .testout")).includes("Ctrl を押す → W を押す → W を離す → Ctrl を離す"), "test mode shows the key sequence");
+check((await page.textContent(".gk .testout")).includes("長押ししたとき：") && (await page.textContent(".gk .testout")).includes("Ctrl を押す → W を押す → W を離す → Ctrl を離す"), "test mode shows the key sequence");
 // Comparing with another profile lists only the differences.
 await page.selectOption("#diffWith", "game");
 check((await page.textContent("#diffOut")).includes("G813 の G1") || (await page.textContent("#diffOut")).includes("1B2C3D4E の G1"), "compare lists the G-key difference");
@@ -459,6 +462,15 @@ check((await page.textContent("#adminMsg")).includes("ふつうの権限"), "the
 await page.check("#adminOn");
 await page.waitForFunction(() => document.querySelector("#adminMsg").textContent.includes("管理者として動いています"));
 check(await page.evaluate(() => window.__adminTask === true), "turning it on asks the resident to restart as administrator");
+// Apps run as administrator that may get macros: added by path, listed, removed.
+await page.waitForFunction(() => !document.querySelector("#aaPath").disabled);
+await page.fill("#aaPath", "C:\Games\Game.exe");
+await page.click("#aaAddPath");
+await page.waitForFunction(() => document.querySelector("#aaList").textContent.includes("Game.exe"));
+check(JSON.stringify(await page.evaluate(() => window.__aaApps)) === JSON.stringify(["C:\Games\Game.exe"]), "an app run as administrator can be allowed macros");
+await page.click('[data-aarm="0"]');
+await page.waitForFunction(() => document.querySelector("#aaList").textContent.includes("まだありません"));
+check((await page.evaluate(() => window.__aaApps.length)) === 0, "an allowed app can be removed");
 // Starting at sign-in: shown as on (as administrator), and turning it off ends both.
 check((await page.isChecked("#startupOn")) && (await page.textContent("#startupMsg")).includes("管理者として起動"), "starting at sign-in is shown with how it starts");
 await page.uncheck("#startupOn");
@@ -547,6 +559,39 @@ await page.dispatchEvent("#findPad", "mousedown", { button: 4 });
 check((await page.textContent("#devMsg")).includes("ありません"), "a press no button produces says so");
 await page.click("#findStop");
 check((await page.locator("#findPad").count()) === 0, "find mode can be stopped");
+// A key combination for a button is entered by pressing it (by key place, as the mouse stores it).
+await page.selectOption('select[data-bsel="0"]', "keys");
+await page.click('[data-bpress="0"]');
+await page.keyboard.press("Control+BracketLeft");
+await page.waitForFunction(() => document.querySelector('[data-bkeys="0"]').value !== "");
+check((await page.inputValue('[data-bkeys="0"]')) === "Ctrl+[", "a button's key combination is entered by pressing it");
+await page.waitForTimeout(200);
+// A macro the mouse plays itself: recorded on the device page, then saved to the mouse.
+await page.selectOption('select[data-bsel="0"]', "obmacro");
+check(await page.locator('[data-bmrec="0"]').isVisible(), "choosing a mouse macro offers recording");
+await page.click('[data-bmrec="0"]');
+await page.keyboard.press("KeyQ");
+await page.click('[data-bmrec="0"]');
+await page.waitForFunction(() => document.querySelector('[data-msum="ob|0"]').textContent.includes("未保存"));
+check((await page.inputValue('select[data-bsel="0"]')) === "obmacro", "a new recording keeps the mouse macro chosen");
+// Its timing is edited like other macros before it is saved.
+await page.click('[data-bmedit="0"]');
+await page.waitForSelector('.medit [data-mwait="1"]');
+await page.fill('.medit [data-mwait="1"]', "120");
+await page.dispatchEvent('.medit [data-mwait="1"]', "change");
+await page.waitForFunction(() => document.querySelector('[data-msum="ob|0"]').textContent.includes("120"));
+check(!(await page.locator('.medit [data-mmode]').count()), "a mouse macro has no play modes (it plays once)");
+// Hold times and gaps are set apart: the hold changes the wait before the release only.
+await page.fill("#mHoldMs", "80");
+await page.click('[data-mall="hold"]');
+await page.waitForFunction(() => document.querySelector('[data-msum="ob|0"]').textContent.includes("80"));
+await page.fill("#mGapMs", "300");
+await page.click('[data-mall="gap"]');
+await page.waitForTimeout(100);
+check(!(await page.textContent('[data-msum="ob|0"]')).includes("300"), "the gap is not put before the first step");
+await page.click('[data-bwrite="0"]'); await page.click('[data-bwrite="0"]');
+await page.waitForFunction(() => window.__obMacro);
+check((await page.evaluate(() => window.__obMacro.steps.map((x) => x.key + (x.up ? "^" : "v")).join(" "))) === "Qv Q^" && (await page.evaluate(() => window.__obMacro.steps[1].wait)) === 80 && (await page.evaluate(() => window.__obMacro.button)) === 0, "a recorded and edited mouse macro is saved to the mouse");
 // Media keys are offered for buttons and saved as the button's media key.
 await page.selectOption('select[data-bsel="0"]', "media:volume-up");
 await page.click('[data-bwrite="0"]'); await page.click('[data-bwrite="0"]');

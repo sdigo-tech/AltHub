@@ -53,7 +53,7 @@ pub fn describe(modifiers: u8, key: u8) -> String {
         parts.push(KEYS.iter().find(|k| k.1 == key).map(|k| k.0.to_string()).unwrap_or(format!("0x{:02X}", key)));
     }
     if parts.is_empty() {
-        "（なし）".into()
+        "なし".into()
     } else {
         parts.join("+")
     }

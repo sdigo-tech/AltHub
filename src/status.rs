@@ -32,10 +32,10 @@ impl ApplyState {
             ApplyState::WaitingForDevice => "接続待ち",
             ApplyState::Sent => "送信済み",
             ApplyState::Confirmed => "適用確認済み",
-            ApplyState::WriteDisabled => "書込み無効（読取専用の段階）",
+            ApplyState::WriteDisabled => "書き込み無効",
             ApplyState::SuspendedForGHub => "G HUB 動作中のため書込み停止",
             ApplyState::OfficialToolMode => "公式ツール使用中のため停止",
-            ApplyState::Protected => "保護中（変更しない）",
+            ApplyState::Protected => "保護中",
             ApplyState::NotConfigured => "設定なし",
             ApplyState::Failed => "適用に失敗",
         }

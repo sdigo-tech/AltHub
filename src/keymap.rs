@@ -172,6 +172,11 @@ pub fn usage_of_code(code: &str) -> Option<u8> {
     }
 }
 
+/// The key code of a USB usage (the reverse of `usage_of_code`).
+pub fn code_of_usage(u: u8) -> Option<String> {
+    target_codes().into_iter().find(|c| usage_of_code(c) == Some(u))
+}
+
 /// Every key code a key can be turned into, for the settings window: keys, then modifiers,
 /// then media keys.
 pub fn target_codes() -> Vec<String> {

@@ -396,9 +396,9 @@ fn evaluate(f: Foreground, timing: Option<(Instant, f64)>, trigger: &str) {
             }
             let d = app.decision.as_ref()?;
             let name = app.cfg.profile(&d.profile_id)?.name.clone();
-            let name = if app.pinned.is_some() { format!("{}（固定）", name) } else { name };
+            let name = if app.pinned.is_some() { format!("{}・固定中", name) } else { name };
             // Say so when the devices are not being changed right now.
-            Some(if app.suspended().is_some() { format!("{}（機器は未反映）", name) } else { name })
+            Some(if app.suspended().is_some() { format!("{}・機器は未反映", name) } else { name })
         })
         .flatten();
         let keys = with_app(|app| key_note(app)).flatten();
@@ -407,7 +407,7 @@ fn evaluate(f: Foreground, timing: Option<(Instant, f64)>, trigger: &str) {
         }
         if let Some(n) = note {
             // Said once here, where it is seen: the keys of this profile will not work.
-            alt_hub::win::osd::show(&if keys.is_some() { format!("{}（管理者のアプリのため、キーの割り当ては効きません）", n) } else { n });
+            alt_hub::win::osd::show(&if keys.is_some() { format!("{}。管理者のアプリのため、キーの割り当ては効きません", n) } else { n });
         }
     }
     write_status();
@@ -485,7 +485,7 @@ fn refresh_devices() {
             cams.push(DeviceStatus {
                 key: "camera".into(),
                 name: n,
-                connection: "USB（カメラ）".into(),
+                connection: "USB カメラ".into(),
                 apply: ApplyState::NotConfigured,
                 detail: Some("カメラの設定は未対応".into()),
                 protected: false,
@@ -590,7 +590,7 @@ fn tip_text() -> String {
         } else {
             "\nG HUB 動作中"
         };
-        let mut tip = format!("Alt Hub — {}（{}）{}", name, mode, ghub);
+        let mut tip = format!("Alt Hub：{}・{}{}", name, mode, ghub);
         if app.cfg.status.tooltip {
             for b in &app.batteries {
                 tip.push('\n');
@@ -656,12 +656,12 @@ fn tray(op: windows::Win32::UI::Shell::NOTIFY_ICON_MESSAGE) {
     update_status_display();
 }
 
-/// "G502 X LIGHTSPEED 99%（充電中）"
+/// "G502 X LIGHTSPEED 99%・充電中"
 fn battery_text(b: &status::Battery) -> String {
     let state = if b.stale {
-        "（スリープ中。前の値）"
+        "・スリープ中のため前の値"
     } else if b.charging {
-        "（充電中）"
+        "・充電中"
     } else {
         ""
     };
@@ -768,7 +768,7 @@ fn show_menu(hwnd: HWND) {
         } else {
             "アプリに合わせて自動"
         };
-        add(MF_STRING | MF_GRAYED, 0, &format!("今：{}（{}）", cur_name, how));
+        add(MF_STRING | MF_GRAYED, 0, &format!("今：{}・{}", cur_name, how));
         for b in &batteries {
             add(MF_STRING | MF_GRAYED, 0, &format!("電池：{}", b));
         }
@@ -784,14 +784,14 @@ fn show_menu(hwnd: HWND) {
             pin_menu,
             if pinned.is_some() { MF_STRING } else { MF_STRING | MF_GRAYED | MF_CHECKED },
             CMD_AUTO,
-            "固定しない（アプリに合わせて自動）",
+            "固定せず、アプリに合わせて切り替える",
         );
         add(MF_STRING | MF_POPUP, pin_menu.0 as usize, "プロファイルを固定する");
         add(MF_SEPARATOR, 0, "");
         if official {
-            add(MF_STRING, CMD_RESUME, "G HUB を使い終えた（Alt Hub を再開）");
+            add(MF_STRING, CMD_RESUME, "Alt Hub を再開する");
         } else {
-            add(MF_STRING, CMD_OFFICIAL, "G HUB を使う（Alt Hub は一時停止）");
+            add(MF_STRING, CMD_OFFICIAL, "Alt Hub を止めて G HUB を使う");
         }
         add(MF_STRING, CMD_QUIT, "Alt Hub を終了");
         let mut pt = POINT::default();

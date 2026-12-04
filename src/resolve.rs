@@ -81,8 +81,8 @@ impl Reason {
             Reason::MatchedName { name } => format!("登録した実行ファイル名に一致：{}", name),
             Reason::MatchedNameOnly { name } => format!("パスを読めず、ファイル名だけで一致：{}", name),
             Reason::Unregistered => "どのプロファイルにも登録していないアプリ".into(),
-            Reason::KeptPrevious { why } => format!("直前のプロファイルを維持（{}）", why),
-            Reason::NoPrevious { why } => format!("デスクトップ既定（{}。直前のプロファイルなし）", why),
+            Reason::KeptPrevious { why } => format!("直前のプロファイルのまま：{}", why),
+            Reason::NoPrevious { why } => format!("デスクトップの既定：{}。直前のプロファイルがありません", why),
         }
     }
 }

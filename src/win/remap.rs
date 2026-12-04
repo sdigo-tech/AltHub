@@ -278,20 +278,20 @@ fn fire(vk: u32, up: bool) {
                 // administrator, do not let it type macros or combinations into another
                 // administrator window (key swaps still work there; stopping a macro is fine).
                 let only_stops = matches!(&a, Action::Macro { mode, .. } if super::macros::press_stops(*mode));
-                if super::actions::elevated() && !matches!(a, Action::Run { .. }) && !only_stops && super::foreground::front_is_elevated() {
+                if super::actions::elevated() && !matches!(a, Action::Run { .. }) && !only_stops && super::foreground::input_refused_in_front() {
                     drop(f);
-                    report(&format!("キーの動作（{}）：前面が管理者のアプリのため、送りませんでした", a.describe()));
+                    report(&format!("キーの動作 {}：前面が管理者のアプリのため、送りませんでした", a.describe()));
                     continue;
                 }
                 let r = match &a {
                     Action::Keys { keys } => super::actions::send_keys(keys).map_err(|e| e.to_string()),
                     Action::Macro { steps, enabled: true, mode } => super::macros::press(steps, *mode, &owner).map(|_| ()),
                     Action::Run { path, args, enabled: true } => super::actions::run(path, args.as_deref()).map_err(|e| e.to_string()),
-                    _ => Err("読み込んだ設定のため止めてあります（設定画面で有効にしてください）".into()),
+                    _ => Err("読み込んだ設定のため止めてあります。設定画面で有効にしてください".into()),
                 };
                 drop(f);
                 if let Err(e) = r {
-                    report(&format!("キーの動作（{}）：{}", a.describe(), e));
+                    report(&format!("キーの動作 {}：{}", a.describe(), e));
                 }
             }
         });
@@ -506,6 +506,14 @@ mod tests {
             let (hook, kb) = keyboard_side(&[(0x41, vec![0x42]), (0x43, vec![0x41]), (0x44, vec![0x14])], &[0x42], hkl, true, &all);
             assert!(kb.is_empty(), "{:?}", kb);
             assert_eq!(hook.len(), 3);
+            // A recorded macro and the mouse's copy of it turn into each other.
+            use crate::config::MacroStep;
+            let st = |key: &str, up: bool, wait: u32| MacroStep { key: key.into(), up, wait };
+            let steps = vec![st("LShift", false, 0), st("A", false, 30), st("A", true, 50), st("LShift", true, 0), st("`", false, 0), st("`", true, 20), st("MouseLeft", false, 0), st("MouseLeft", true, 0), st("VolumeUp", false, 0), st("VolumeUp", true, 0)];
+            let ops = onboard_macro_ops(&steps, hkl).unwrap();
+            // "`" on a Japanese layout is the key at "[" (USB 0x2F, printed @).
+            assert!(ops.contains(&crate::onboard::MacroOp::Key { down: true, modifiers: 0, key: 0x2F }));
+            assert_eq!(onboard_macro_steps(&ops, hkl), steps);
         } else {
             assert!(names.get("KeyA").is_some());
         }
@@ -659,6 +667,116 @@ pub fn code_of_vk(vk: u16, hkl: HKL) -> Option<String> {
     }
     let sc = if sc & 0xFF00 == 0xE000 { sc } else { sc & 0xFF };
     layout_scans().into_iter().find(|s| s.1 == sc).map(|s| s.0).or_else(|| FIXED_SCANS.iter().find(|s| s.1 == sc).map(|s| s.0.to_string()))
+}
+
+/// A recorded macro (key names as the settings window records them) as steps a mouse plays
+/// by itself: keys by their place under layout `hkl` (the mouse sends places; Windows turns
+/// them into characters the same way), modifiers as modifier bits, mouse buttons, media keys.
+pub fn onboard_macro_ops(steps: &[crate::config::MacroStep], hkl: HKL) -> Result<Vec<crate::onboard::MacroOp>, String> {
+    use crate::onboard::MacroOp;
+    let mut out = vec![];
+    for s in steps {
+        let mut wait = s.wait;
+        while wait > 0 {
+            let w = wait.min(u16::MAX as u32);
+            out.push(MacroOp::Delay(w as u16));
+            wait -= w;
+        }
+        if crate::config::is_wait(&s.key) {
+            continue;
+        }
+        let down = !s.up;
+        let vk = crate::keys::remap_vk(&s.key).ok_or_else(|| format!("「{}」はマウスのマクロにできません", s.key))?;
+        const SIDED: [u16; 8] = [0xA2, 0xA0, 0xA4, 0x5B, 0xA3, 0xA1, 0xA5, 0x5C];
+        let op = if let Some(i) = SIDED.iter().position(|v| *v == vk) {
+            MacroOp::Key { down, modifiers: 1 << i, key: 0 }
+        } else if let Some(mask) = match vk {
+            0x01 => Some(1),
+            0x02 => Some(2),
+            0x04 => Some(4),
+            0x05 => Some(8),
+            0x06 => Some(16),
+            _ => None,
+        } {
+            MacroOp::Mouse { down, mask }
+        } else if let Some(usage) = match vk {
+            0xAF => Some(0xE9),
+            0xAE => Some(0xEA),
+            0xAD => Some(0xE2),
+            0xB3 => Some(0xCD),
+            0xB0 => Some(0xB5),
+            0xB1 => Some(0xB6),
+            0xB2 => Some(0xB7),
+            _ => None,
+        } {
+            MacroOp::Consumer { down, usage }
+        } else {
+            let usage = code_of_vk(vk, hkl).and_then(|c| crate::keymap::usage_of_code(&c)).ok_or_else(|| format!("「{}」はマウスのマクロにできません", s.key))?;
+            MacroOp::Key { down, modifiers: 0, key: usage }
+        };
+        out.push(op);
+    }
+    Ok(out)
+}
+
+/// A mouse's macro as recorded steps (the reverse of `onboard_macro_ops`), to edit it. Keys
+/// the settings window cannot name are left out.
+pub fn onboard_macro_steps(ops: &[crate::onboard::MacroOp], hkl: HKL) -> Vec<crate::config::MacroStep> {
+    use crate::config::MacroStep;
+    use crate::onboard::MacroOp;
+    let mut out: Vec<MacroStep> = vec![];
+    let mut wait: u32 = 0;
+    let push = |key: String, up: bool, wait: &mut u32, out: &mut Vec<MacroStep>| {
+        out.push(MacroStep { key, up, wait: std::mem::take(wait).min(10_000) });
+    };
+    for op in ops {
+        match *op {
+            MacroOp::Delay(ms) => wait += ms as u32,
+            MacroOp::Key { down, modifiers, key } => {
+                const SIDED: [&str; 8] = ["LCtrl", "LShift", "LAlt", "LWin", "RCtrl", "RShift", "RAlt", "RWin"];
+                for (i, n) in SIDED.iter().enumerate() {
+                    if modifiers & (1 << i) != 0 {
+                        push(n.to_string(), !down, &mut wait, &mut out);
+                    }
+                }
+                if key != 0 {
+                    let name: Option<String> = crate::keymap::code_of_usage(key)
+                        .and_then(|code| {
+                            let scan = layout_scans().into_iter().find(|s| s.0 == code).map(|s| s.1).or_else(|| FIXED_SCANS.iter().find(|s| s.0 == code).map(|s| s.1))?;
+                            let vk = unsafe { MapVirtualKeyExW(scan, MAPVK_VSC_TO_VK_EX, hkl) } as u16;
+                            crate::keys::remap_name_of(vk).map(String::from)
+                        })
+                        .or_else(|| Some(crate::keys::describe(0, key)));
+                    if let Some(n) = name.filter(|n| crate::keys::remap_vk(n).is_some()) {
+                        push(n.to_string(), !down, &mut wait, &mut out);
+                    }
+                }
+            }
+            MacroOp::Mouse { down, mask } => {
+                for (bit, n) in [(1, "MouseLeft"), (2, "MouseRight"), (4, "MouseMiddle"), (8, "MouseBack"), (16, "MouseForward")] {
+                    if mask & bit != 0 {
+                        push(n.to_string(), !down, &mut wait, &mut out);
+                    }
+                }
+            }
+            MacroOp::Consumer { down, usage } => {
+                let n = match usage {
+                    0xE9 => Some("VolumeUp"),
+                    0xEA => Some("VolumeDown"),
+                    0xE2 => Some("VolumeMute"),
+                    0xCD => Some("PlayPause"),
+                    0xB5 => Some("NextTrack"),
+                    0xB6 => Some("PrevTrack"),
+                    0xB7 => Some("MediaStop"),
+                    _ => None,
+                };
+                if let Some(n) = n {
+                    push(n.to_string(), !down, &mut wait, &mut out);
+                }
+            }
+        }
+    }
+    out
 }
 
 /// The layout of the window in front (whose keys the hook sees).

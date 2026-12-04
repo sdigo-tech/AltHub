@@ -97,7 +97,7 @@ impl List {
             return Err(why.clone());
         }
         if self.is_protected(t) {
-            return Err(format!("保護中の機器のため書き込みません（PID {:04X}、{} で指定）", t.usb_pid, file().display()));
+            return Err(format!("保護中の機器のため書き込みません。PID {:04X} が {} に書かれています", t.usb_pid, file().display()));
         }
         if t.unit_id.is_none() {
             return Err("機器を特定できないため書き込みません".into());

@@ -190,7 +190,15 @@ input[type=checkbox], input[type=radio] { accent-color: var(--signal); }
 .chip.set { border-color: var(--signal); }
 .chip.sel { background: var(--signal-soft); border-color: var(--signal); color: var(--ink); }
 .kc.sel { background: var(--signal-soft); border-color: var(--signal); box-shadow: inset 0 0 0 1px var(--signal); color: var(--ink); }
-.medit { flex-basis: 100%; margin-top: 8px; padding: 12px 16px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--raised); display: grid; gap: 8px; }
+.medit { flex-basis: 100%; margin-top: 8px; padding: 12px 16px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--raised); display: grid; gap: 12px; }
+.medit .msec { display: grid; gap: 6px; padding-top: 10px; border-top: 1px solid var(--line); }
+.medit .mhead { font-size: 13px; font-weight: 500; }
+.medit .mhead .muted { font-weight: 400; margin-left: 8px; font-size: 12px; }
+/* The message line keeps its height, so the controls do not move when it appears. */
+.medit .mmsg { margin: 0; min-height: 1.4em; }
+/* A mouse macro's controls and summary: a line of their own under the button's choice. */
+.binds .obrow { flex-basis: 100%; flex-wrap: wrap; order: 10; }
+.binds .obrow [data-msum] { flex: 1 1 240px; min-width: 200px; }
 .msteps { margin: 0; }
 .msteps td { white-space: nowrap; }
 .msteps th:first-child, .msteps td:first-child { width: 40px; }
@@ -285,8 +293,9 @@ input[type=checkbox], input[type=radio] { accent-color: var(--signal); }
 .dpis .def { display: flex; gap: 4px; align-items: center; }
 table.binds { table-layout: fixed; }
 table.binds col.c-n { width: 40px; } table.binds col.c-b { width: 160px; }
-table.binds .row { flex-wrap: nowrap; }
+table.binds .row { flex-wrap: wrap; }
 table.binds select { width: auto; min-width: 0; flex: 1 1 160px; max-width: 220px; }
+table.binds select[data-bsel] { min-width: 180px; }
 .headrow { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; max-width: 880px; margin: 32px 0 12px; }
 .headrow h2 { margin: 0; }
 .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--line-strong); border-top-color: var(--signal); border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -2px; }
@@ -370,7 +379,7 @@ pre.log { font: 12px/1.6 var(--mono); background: var(--raised); border: 1px sol
 
   <section id="devices" hidden><div class="inner">
     <h1>機器</h1>
-    <p class="lead">機器の本体に保存されるプロファイル（ボタンと DPI）を編集します。書き込む前に、いまの中身を自動でバックアップします。</p>
+    <p class="lead">機器の本体に保存される、ボタンと DPI のプロファイルを編集します。書き込む前に、いまの中身を自動でバックアップします。</p>
     <div class="split">
       <div class="rail" id="devRail" role="listbox" aria-label="機器"></div>
       <div id="devDetail"><p class="muted">左から機器を選んでください</p></div>
@@ -386,13 +395,13 @@ pre.log { font: 12px/1.6 var(--mono); background: var(--raised); border: 1px sol
       <button class="btn" data-open="home">設定のフォルダーを開く</button>
     </div>
     <h2>キーの押下テスト</h2>
-    <p class="muted" style="margin-top:0">「始める」を押してからキーを押すと、届いた押下と離しを数えます。続けて 2 回に数えられた押下（チャタリング）は枠が黄色になります。キーボードとはやりとりせず、Windows から届いた入力だけを見るので、保護中のキーボードにも使えます。Win キーや Alt+Tab のように Windows が先に受け取るキーは届きません。</p>
-    <div class="row" style="margin-bottom:12px"><button class="btn primary" id="ktStart">始める</button><button class="btn" id="ktReset">数をリセット</button><select id="kbdLayout" aria-label="キーの配列" style="width:auto"><option value="jis">日本語配列（JIS）</option><option value="us">英語配列（US）</option></select><span id="ktState" class="muted"></span></div>
+    <p class="muted" style="margin-top:0">「始める」を押してからキーを押すと、押した回数と離した回数を数えます。1 回押しただけなのに 2 回と数えられたキーは、チャタリングの疑いがあるので枠が黄色になります。Windows に届いた入力だけを見て、キーボードとはやりとりしないので、保護中のキーボードでも使えます。Win キーや Alt+Tab のように Windows が先に受け取るキーは数えられません。</p>
+    <div class="row" style="margin-bottom:12px"><button class="btn primary" id="ktStart">始める</button><button class="btn" id="ktReset">数をリセット</button><select id="kbdLayout" aria-label="キーの配列" style="width:auto"><option value="jis">日本語配列</option><option value="us">英語配列</option></select><span id="ktState" class="muted"></span></div>
     <div class="kstats" id="ktStats"></div>
     <div class="kbd" id="kbd"></div>
     <ul class="trace" id="ktLog" style="margin-top:12px"></ul>
-    <h2>押し込みの深さ（作動点）</h2>
-    <p class="muted" style="margin-top:0">磁気スイッチのキーボード（G515 RAPID など）の本体に保存された作動点とラピッドトリガーの感度を読み取ります。読み取るだけで、変えません。値の並びは公開されている解析（PRO X TKL RAPID）に合わせた読み方です。</p>
+    <h2>作動点の読み取り</h2>
+    <p class="muted" style="margin-top:0">磁気スイッチのキーボードに保存された、作動点とラピッドトリガーの感度を読み取ります。読み取るだけで、値は変えません。</p>
     <div class="row" style="margin-bottom:12px"><select id="anDev" aria-label="キーボード" style="width:auto"></select><button class="btn" id="anRead">読み取る</button></div>
     <div id="anOut"></div>
     <h2>今の切り替えを調べる</h2>
@@ -503,7 +512,7 @@ function renderReadouts() {
 function renderHome() {
   const st = S.status || {};
   const notes = [];
-  if (!S.alive) notes.push(`<div class="notice warn"><div><b>常駐プロセスが動いていません</b>プロファイルの切り替えと機器への反映は、常駐（ahubd.exe）が動いているあいだだけ働きます。</div></div>`);
+  if (!S.alive) notes.push(`<div class="notice warn"><div><b>常駐プロセスが動いていません</b>プロファイルの切り替えと機器への反映は、常駐プロセス ahubd.exe が動いているあいだだけ働きます。</div></div>`);
   if ((S.ghubWriters || []).length && !S.allowWithGhub) notes.push(`<div class="notice warn"><div><b>G HUB が動いているため、機器への書き込みを止めています</b>公式 G HUB と同時に書き込むと設定が上書きし合うためです。G HUB を終了すると、自動で反映を始めます。</div></div>`);
   if (S.configWarning || st.config_warning) notes.push(`<div class="notice info"><div><b>設定について</b>${esc(S.configWarning || st.config_warning)}</div></div>`);
   $("#homeNotices").innerHTML = notes.join("");
@@ -512,7 +521,7 @@ function renderHome() {
   $("#rApp").textContent = fg.exe_name ? appName(fg.exe_name) : "—";
   $("#rAppPath").textContent = fg.exe_path || fg.note || "";
   $("#rProfile").textContent = st.profile_name || "—";
-  $("#rMode").textContent = st.pinned ? "プロファイル（固定中）" : "プロファイル（自動）";
+  $("#rMode").textContent = st.pinned ? "固定したプロファイル" : "自動で選んだプロファイル";
   $("#rReason").textContent = st.reason || "";
   const devs = st.devices || [];
   $("#rDevs").innerHTML = devs.length
@@ -537,7 +546,7 @@ function renderHome() {
 function batteryOf(st, d) {
   const b = (st.batteries || []).find((x) => d.unit_id && x.unit_id === d.unit_id);
   if (!b) return "";
-  const state = b.stale ? "（スリープ中）" : b.charging ? "（充電中）" : "";
+  const state = b.stale ? "・スリープ中" : b.charging ? "・充電中" : "";
   return `<span class="muted">　電池 ${b.percent}%${state}</span>`;
 }
 
@@ -590,7 +599,7 @@ function renderNowProfile() {
   if (!st || !S.alive) { el.innerHTML = `<span class="lamp off"></span>常駐していないため、切り替わりません`; return; }
   const fg = st.foreground && (st.foreground.exe_name || "");
   const key = st.profile_id + "|" + st.generation;
-  el.innerHTML = `<span class="lamp ok"></span>使用中：<b>${esc(st.profile_name)}</b>${st.pinned ? "（固定）" : ""}<span class="muted">　${esc(st.reason || "")}${fg && !/ahub-ui/i.test(fg) ? "（" + esc(fg) + "）" : ""}</span>`;
+  el.innerHTML = `<span class="lamp ok"></span>使用中：<b>${esc(st.profile_name)}</b>${st.pinned ? "・固定中" : ""}<span class="muted">　${esc(st.reason || "")}${fg && !/ahub-ui/i.test(fg) ? "：" + esc(fg) : ""}</span>`;
   if (key !== shownActive) {
     // Only the marks change: the editor (and anything typed in it) stays as it is.
     if (shownActive !== null) { el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash"); }
@@ -619,9 +628,9 @@ function renderProfileList() {
 // Where the battery shows (config `status`); a missing key means its default.
 const STATUS_DEFAULTS = { battery_icon: true, tooltip: true, desktop: false, low_alert: true, show_profile: false };
 const STATUS_OPTS = [
-  ["battery_icon", "タスクバーの右下に、残りの数字のアイコンを出す（減ると色が変わります）"],
+  ["battery_icon", "タスクバーの右下に、残りを数字のアイコンで出す。残りが減ると色が変わります"],
   ["tooltip", "Alt Hub のアイコンに乗せたときの説明と、メニューに出す"],
-  ["desktop", "デスクトップに小さく出す（ドラッグで好きな場所へ。全画面のゲーム中は隠れます）"],
+  ["desktop", "デスクトップに小さく出す。ドラッグで動かせて、全画面のアプリを使っているあいだは隠れます"],
   ["low_alert", "残りが 15% を切ったら、一度だけ通知する"],
   ["show_profile", "電池のアイコンとデスクトップの表示に、今のプロファイル名も出す"],
 ];
@@ -635,15 +644,21 @@ function renderGlobalEditor() {
     <p class="muted" style="margin-top:0">ここに入れたアプリが前面に来ても、プロファイルは直前のままです。ゲーム中に開くオーバーレイや配信ソフト向けです。</p>
     <ul class="apps">${keep.map((a, i) => `<li><span class="path"><span class="name">${esc(appName(a.path || a.exe_name))}</span> <span class="muted">${esc(a.path || "ファイル名で一致")}</span></span><button class="x" title="外す" aria-label="外す" data-krm="${i}">×</button></li>`).join("") || `<li class="muted">まだありません</li>`}</ul>
     <div class="row"><select id="appPick" style="max-width:520px;flex:1"></select><button class="btn" id="kAdd">追加</button></div>
-    <div class="row" style="margin-top:8px"><input type="text" id="kName" placeholder="実行ファイル名（Discord.exe）かフルパス" style="flex:1;max-width:520px"><button class="btn" id="kAddName">名前かパスで追加</button></div>
+    <div class="row" style="margin-top:8px"><input type="text" id="kName" placeholder="実行ファイルの名前かフルパス" style="flex:1;max-width:520px"><button class="btn" id="kAddName">名前かパスで追加</button></div>
     <h2>起動と権限</h2>
     <label class="row"><input type="checkbox" id="startupOn" disabled> Windows にサインインしたとき、Alt Hub を起動する</label>
     <p class="small muted" id="startupMsg" style="margin:4px 0 12px">読み込み中</p>
-    <p class="muted" style="margin-top:0;max-width:640px">管理者として動くゲームやアプリには、ふつうの権限ではキーの割り当てとマクロが届きません（Windows の決まり）。オンにすると、Alt Hub の常駐を管理者として起動し、キーの入れ替えと組み合わせが管理者のアプリにも届きます。マクロと 1 回送りの動作は、安全のため管理者のアプリには送りません（設定ファイルはふつうの権限で書き換えられるため）。切り替えと、新しい版を入れるときに Windows の確認が出ます。ログオンのときは確認なしで起動します。常駐は C:\\Program Files\\Alt Hub に置き、Alt Hub から開くアプリと設定画面は、ふつうの権限のまま開きます。</p>
+    <p class="muted" style="margin-top:0;max-width:640px">管理者として動くアプリには、ふつうの権限ではキーの割り当てとマクロが届きません。これは Windows の決まりです。オンにすると Alt Hub の常駐を管理者として起動し、キーの入れ替えと組み合わせが管理者のアプリにも届くようになります。マクロと 1 回送りの動作は、設定ファイルをふつうの権限で書き換えられるため、下の一覧に入れたアプリにだけ送ります。オンとオフを切り替えるときと、新しい版を入れるときに、Windows の確認が出ます。サインインのときは確認なしで起動します。常駐は C:\\Program Files\\Alt Hub に置きます。Alt Hub から開くアプリと設定画面は、ふつうの権限で開きます。</p>
     <label class="row"><input type="checkbox" id="adminOn" disabled> 常駐を管理者として動かす</label>
     <p class="small muted" id="adminMsg" style="margin:4px 0 0">読み込み中</p>
+    <h3 style="margin:16px 0 4px;font-size:14px">マクロを送ってよい管理者のアプリ</h3>
+    <p class="muted small" style="margin:0 0 8px;max-width:640px">管理者として動くアプリにもマクロと 1 回送りの動作を届けたいときは、そのアプリをここに入れます。入れたアプリが前面にあるときだけ送ります。一覧は管理者しか書き換えられない場所に置くので、変えるたびに Windows の確認が出ます。</p>
+    <ul class="apps" id="aaList"><li class="muted">読み込み中</li></ul>
+    <div class="row"><select id="aaPick" style="max-width:520px;flex:1"></select><button class="btn" id="aaAdd">追加</button></div>
+    <div class="row" style="margin-top:8px"><input type="text" id="aaPath" placeholder="実行ファイルのフルパス" style="flex:1;max-width:520px"><button class="btn" id="aaAddPath">パスで追加</button></div>
+    <p class="small muted" id="aaMsg" style="margin:4px 0 0"></p>
     <h2>表示</h2>
-    <label class="row"><input type="checkbox" id="osdOn" ${draft.osd === false ? "" : "checked"}> プロファイルが切り替わったとき、画面の隅に名前を短く表示する（前面は奪いません）</label>
+    <label class="row"><input type="checkbox" id="osdOn" ${draft.osd === false ? "" : "checked"}> プロファイルが切り替わったら、画面の隅に名前を短く出す</label>
     <h2>電池の表示</h2>
     <p class="muted" style="margin-top:0">無線のマウスやキーボードの電池の残りを出す場所です。1 分ごとに読みます。</p>
     ${STATUS_OPTS.map(([k, label]) => `<label class="row"><input type="checkbox" data-status="${k}" ${statusOpt(k) ? "checked" : ""}> ${label}</label>`).join("")}
@@ -682,7 +697,7 @@ function renderGlobalEditor() {
     const sbox = $("#startupOn"), smsg = $("#startupMsg");
     if (sbox) {
       sbox.checked = !!st.startup; sbox.disabled = false; smsg.className = "small muted";
-      smsg.textContent = st.task ? "オン（管理者として起動）" : st.startup ? "オン（ふつうの権限で起動）" : "オフ（スタートメニューの「Alt Hub」を開くと起動します）";
+      smsg.textContent = st.task ? "オン。管理者として起動します" : st.startup ? "オン。ふつうの権限で起動します" : "オフ。スタートメニューの「Alt Hub」を開くと起動します";
     }
     const box = $("#adminOn"), msg = $("#adminMsg");
     if (!box) return;
@@ -691,9 +706,31 @@ function renderGlobalEditor() {
     const now = !st.running ? "いま常駐は止まっています" : st.elevated === true ? "いま管理者として動いています" : st.elevated === false ? "いまはふつうの権限で動いています" : "いまの権限は読み取れませんでした";
     msg.textContent = !st.possible && !st.task
       ? "この Windows アカウントは管理者ではないため、使えません"
-      : st.task ? `オン（ログオンのとき管理者として起動）。${now}` : `オフ。${now}`;
+      : st.task ? `オン。サインインのとき管理者として起動します。${now}` : `オフ。${now}`;
   };
-  const adminLoad = () => rpc("adminState").then(adminShow).catch((err) => { const m = $("#adminMsg"); if (m) { m.className = "small err"; m.textContent = "状態を読めませんでした：" + err.message; } });
+  // Apps run as administrator that may get macros (kept where only an administrator can write).
+  let aaApps = [], aaOn = false;
+  const aaShow = () => {
+    const list = $("#aaList");
+    if (!list) return;
+    list.innerHTML = aaApps.map((a, i) => `<li><span class="path"><span class="name">${esc(appName(a))}</span> <span class="muted">${esc(a)}</span></span><button class="x" title="外す" aria-label="外す" data-aarm="${i}" ${aaOn ? "" : "disabled"}>×</button></li>`).join("") || `<li class="muted">まだありません</li>`;
+    for (const id of ["#aaPick", "#aaAdd", "#aaPath", "#aaAddPath"]) $(id).disabled = !aaOn;
+    if (!aaOn) $("#aaMsg").textContent = "「常駐を管理者として動かす」をオンにすると使えます";
+    list.querySelectorAll("[data-aarm]").forEach((b) => b.addEventListener("click", () => aaSet(aaApps.filter((_, i) => i !== +b.dataset.aarm))));
+  };
+  const aaSet = async (apps) => {
+    const msg = $("#aaMsg");
+    msg.className = "small muted"; msg.textContent = "Windows の確認画面で「はい」を押してください";
+    try { aaApps = (await rpc("setAdminApps", { apps })).apps; msg.textContent = "変えました"; }
+    catch (err) { msg.className = "small err"; msg.textContent = err.message; }
+    aaShow();
+  };
+  const aaSel = $("#aaPick");
+  if (aaSel) aaSel.innerHTML = `<option value="">起動中のアプリから選ぶ</option>` + runningApps.map((a) => `<option value="${esc(a.path)}">${esc(appName(a.name || a.path))}：${esc(a.path)}</option>`).join("");
+  $("#aaAdd").addEventListener("click", () => { const v = $("#aaPick").value; if (v) aaSet([...aaApps, v]); });
+  $("#aaAddPath").addEventListener("click", () => { const v = $("#aaPath").value.trim(); if (v) aaSet([...aaApps, v]); });
+  const aaLoad = (st) => rpc("adminApps").then((r) => { aaApps = r.apps || []; aaOn = !!st.task; aaShow(); }).catch(() => {});
+  const adminLoad = () => rpc("adminState").then((st) => { adminShow(st); aaLoad(st); return st; }).catch((err) => { const m = $("#adminMsg"); if (m) { m.className = "small err"; m.textContent = "状態を読めませんでした：" + err.message; } });
   adminLoad();
   $("#startupOn").addEventListener("change", async (e) => {
     const box = e.target, msg = $("#startupMsg");
@@ -718,6 +755,7 @@ function renderGlobalEditor() {
       for (let i = 0; i < 10; i++) {
         const st = await rpc("adminState");
         adminShow(st);
+        aaLoad(st);
         if (st.running && st.elevated === box.checked) break;
         await new Promise((r) => setTimeout(r, 1000));
       }
@@ -737,7 +775,7 @@ function renderGlobalEditor() {
 function fillAppPicker() {
   const sel = $("#appPick");
   if (!sel) return;
-  sel.innerHTML = `<option value="">起動中のアプリから選ぶ</option>` + runningApps.map((a) => `<option value="${esc(a.path)}">${esc(appName(a.name || a.path))}（${esc(a.path)}）</option>`).join("");
+  sel.innerHTML = `<option value="">起動中のアプリから選ぶ</option>` + runningApps.map((a) => `<option value="${esc(a.path)}">${esc(appName(a.name || a.path))}：${esc(a.path)}</option>`).join("");
 }
 
 function markDirty() {
@@ -750,7 +788,7 @@ function markDirty() {
 const SIDED_LABEL = { LShift: "左 Shift", RShift: "右 Shift", LCtrl: "左 Ctrl", RCtrl: "右 Ctrl", LAlt: "左 Alt", RAlt: "右 Alt", LWin: "左 Win", RWin: "右 Win",
   MouseLeft: "左クリック", MouseRight: "右クリック", MouseMiddle: "ホイールクリック", MouseBack: "マウスの戻る", MouseForward: "マウスの進む",
   Ro: "ろ", Kana: "カタカナひらがな", Convert: "変換", NonConvert: "無変換", Zenkaku: "半角／全角", Eisu: "英数",
-  PlayPause: "再生／一時停止", NextTrack: "次の曲", PrevTrack: "前の曲", MediaStop: "停止（メディア）", VolumeMute: "ミュート", VolumeUp: "音量を上げる", VolumeDown: "音量を下げる" };
+  PlayPause: "再生／一時停止", NextTrack: "次の曲", PrevTrack: "前の曲", MediaStop: "メディアの停止", VolumeMute: "ミュート", VolumeUp: "音量を上げる", VolumeDown: "音量を下げる" };
 // Symbol keys are named after the key Windows reports; on a Japanese keyboard "`" is printed @.
 const keyLabel = (k) => (S && S.keyLabels && S.keyLabels[k]) || SIDED_LABEL[k] || k;
 function remapRows(remap) {
@@ -763,18 +801,18 @@ function remapRows(remap) {
   return rows;
 }
 // "Ctrl+Shift+C" shown with sided names where it has them.
-const comboLabel = (v) => (String(v).toLowerCase() === "disabled" ? "無効（何も起きない）" : String(v || "").split("+").map((k) => keyLabel(k.trim())).join(" + "));
+const comboLabel = (v) => (String(v).toLowerCase() === "disabled" ? "無効" : String(v || "").split("+").map((k) => keyLabel(k.trim())).join(" + "));
 function keyActionText(a) {
   if (!a) return "";
   if (a.type === "keys") return comboLabel(a.keys) + " を 1 回送る";
-  if (a.type === "macro") return "マクロ（" + ({ while_held: "押しているあいだくり返す・", toggle: "押すたびにオン・オフ・" }[a.mode] || "") + macroSummary(a.steps) + "）" + (a.enabled === false ? "（止めてあります）" : "");
-  if (a.type === "run") return "起動：" + baseName(a.path || "") + (a.enabled === false ? "（止めてあります）" : "");
+  if (a.type === "macro") return "マクロ：" + ({ while_held: "押しているあいだくり返す・", toggle: "押すたびにオン・オフ・" }[a.mode] || "") + macroSummary(a.steps) + (a.enabled === false ? "・止めてあります" : "");
+  if (a.type === "run") return "起動：" + baseName(a.path || "") + (a.enabled === false ? "・止めてあります" : "");
   return "";
 }
 // G keys: the same list and add form as the key assignments. The form of each keyboard keeps
 // its values across re-renders.
 const gForms = {};
-const G_KINDS = [["key", "別のキー"], ["combo", "キーの組み合わせ（Ctrl+C など）"], ["macro", "マクロ（記録した操作）"], ["run", "アプリを起動"]];
+const G_KINDS = [["key", "別のキー"], ["combo", "キーの組み合わせ"], ["macro", "マクロ"], ["run", "アプリを起動"]];
 const GUARD_TEXT = { hold: "長押しで実行", double: "2 回押しで実行" };
 function gkeyBlock(p, d, set) {
   const u = esc(d.unit_id);
@@ -805,12 +843,12 @@ function gkeyBlock(p, d, set) {
   if (f.kind === "macro") what = `<button class="btn" data-mrec="${u}|${esc(f.g)}" ${f.g ? "" : "disabled"}>${recHere ? "記録を止める" : "記録"}</button>
       <span class="small muted" data-msum="${u}|${esc(f.g)}">${f.g ? "記録を押してから、キーを操作してください。間の時間も記録します" : "先に G キーを選んでください"}</span>`;
   if (f.kind === "run") what = `<input type="text" data-gform="${u}|path" value="${esc(f.path)}" placeholder="C:\\Path\\app.exe" style="flex:1;min-width:200px" aria-label="起動するファイル">
-      <input type="text" data-gform="${u}|args" value="${esc(f.args)}" placeholder="引数（なくてよい）" style="width:160px" aria-label="引数">`;
+      <input type="text" data-gform="${u}|args" value="${esc(f.args)}" placeholder="引数があれば" style="width:160px" aria-label="引数">`;
   return `<div class="field"><span class="label">G キー</span>
-    <p class="muted small" style="margin:0 0 8px">このプロファイルのあいだ、G キーを押したときに PC で実行します。割り当てのない G キーはデスクトップの設定に従い、どちらにもなければキーボード本体のプロファイルの設定（キーや音量など）で動きます。本体の設定がマクロのときは、PC の割り当てが 1 つもないときだけ動きます。</p>
+    <p class="muted small" style="margin:0 0 8px">このプロファイルのあいだ、G キーを押したときに PC で実行します。割り当てのない G キーはデスクトップの設定に従い、どちらにもなければ、キーボード本体のプロファイルにあるキーや音量などの設定で動きます。本体の設定がマクロのときは、PC の割り当てが 1 つもないときだけ動きます。</p>
     <ul class="apps">${rows || `<li class="muted">まだありません</li>`}</ul>
     <div class="row keypick">
-      <span class="muted">押す G キー</span><select data-gform="${u}|g" aria-label="押す G キー" style="width:auto"><option value="">—</option>${all.map((g) => `<option value="${g}" ${f.g === g ? "selected" : ""}>${g}${gk[g] ? "（割り当てあり）" : ""}</option>`).join("")}</select>
+      <span class="muted">押す G キー</span><select data-gform="${u}|g" aria-label="押す G キー" style="width:auto"><option value="">—</option>${all.map((g) => `<option value="${g}" ${f.g === g ? "selected" : ""}>${g}${gk[g] ? "・割り当てあり" : ""}</option>`).join("")}</select>
       <button class="btn" data-gpick="${u}">G キーを押して選ぶ</button>
       <span class="muted">で</span><select data-gform="${u}|kind" aria-label="動作の種類" style="width:auto">${G_KINDS.map(([v, l]) => `<option value="${v}" ${f.kind === v ? "selected" : ""}>${l}</option>`).join("")}</select>
     </div>
@@ -831,7 +869,7 @@ function wireGkeys(p, ed) {
   }));
   ed.querySelectorAll("[data-gpick]").forEach((b) => b.addEventListener("click", async () => {
     const u = b.dataset.gpick, msg = msgOf(u);
-    b.disabled = true; msg.textContent = "キーボードの G キーを 1 つ押してください（10 秒）";
+    b.disabled = true; msg.textContent = "10 秒以内に、キーボードの G キーを 1 つ押してください";
     try {
       const r = await rpc("pickGkey", { key: u });
       if (r.g) { gForms[u].g = r.g; renderEditor(); return; }
@@ -846,7 +884,7 @@ function wireGkeys(p, ed) {
     let a;
     if (f.kind === "key" || f.kind === "combo") {
       const v = (f.kind === "key" ? f.to : f.combo).trim();
-      if (!v) { msg.textContent = f.kind === "key" ? "送るキーを選んでください" : "組み合わせを入れてください（押して入力もできます）"; return; }
+      if (!v) { msg.textContent = f.kind === "key" ? "送るキーを選んでください" : "組み合わせを入れてください。「押して入力」で、実際に押して入れることもできます"; return; }
       // Parsed by the same code that sends it: refuse here what it would refuse.
       try { await rpc("testKeys", { keys: v }); } catch (e) { msg.textContent = "送れません：" + e.message; return; }
       a = { type: "keys", keys: v };
@@ -875,7 +913,7 @@ function wireGkeys(p, ed) {
 
 // The add form keeps its values across re-renders (a recording re-renders the editor).
 let rmForm = { from: "", kind: "key", to: "", combo: "", swap: false, path: "", args: "" };
-const RM_KINDS = [["off", "無効にする（押しても何も起きない）"], ["key", "別のキー"], ["combo", "キーの組み合わせ（Ctrl+C など）"], ["macro", "マクロ（記録した操作）"], ["run", "アプリを起動"]];
+const RM_KINDS = [["off", "無効にする"], ["key", "別のキー"], ["combo", "キーの組み合わせ"], ["macro", "マクロ"], ["run", "アプリを起動"]];
 function remapBlock(p) {
   const names = S.remapKeys || [];
   const opts = (cur, from) => `<option value="">—</option>` + names.filter((k) => !from || !/^Mouse/.test(k)).map((k) => `<option value="${esc(k)}" ${k === cur ? "selected" : ""}>${esc(keyLabel(k))}</option>`).join("");
@@ -890,14 +928,14 @@ function remapBlock(p) {
       <span class="muted small">押しているあいだ、この組み合わせを押したままにします</span>`;
   if (f.kind === "macro") what = `<button class="btn" data-mrec="rm|${esc(f.from)}" ${f.from ? "" : "disabled"}>${recHere ? "記録を止める" : "記録"}</button>
       <span class="small muted" data-msum="rm|${esc(f.from)}">${f.from ? "記録を押してから、キーを操作してください。間の時間も記録します" : "先に押すキーを選んでください"}</span>`;
-  if (f.kind === "off") what = `<span class="muted small">このプロファイルのあいだ、このキーを押しても何も起きません（Windows キーや Alt+Tab の誤爆よけに）</span>`;
+  if (f.kind === "off") what = `<span class="muted small">このプロファイルのあいだ、このキーを押しても何も起きません。Windows キーの押し間違いを防ぎたいときに使います</span>`;
   if (f.kind === "run") what = `<input type="text" id="rmPath" value="${esc(f.path)}" placeholder="C:\\Path\\app.exe" style="flex:1;min-width:200px" aria-label="起動するファイル">
-      <input type="text" id="rmArgs" value="${esc(f.args)}" placeholder="引数（なくてよい）" style="width:160px" aria-label="引数">`;
+      <input type="text" id="rmArgs" value="${esc(f.args)}" placeholder="引数があれば" style="width:160px" aria-label="引数">`;
   return `<h2>キーの割り当て</h2>
     <p class="muted" style="max-width:640px">このプロファイルのあいだだけ、キーを押したときの動きを変えます。マウスのボタンに F13〜F24 を割り当てておけば、マウスのボタンにも使えます。デスクトップの設定は引き継ぎません。</p>
     ${kmNote()}
     ${S.status && S.status.key_note && S.status.profile_id === p.id ? `<div class="notice warn"><div><b>いまは効きません</b>${esc(S.status.key_note)}。「全体の設定」の「常駐を管理者として動かす」をオンにすると届きます。</div></div>` : ""}
-    <ul class="apps">${rows.map((r) => `<li><span class="path"><span class="name">${esc(keyLabel(r.a))}</span> ${r.swap ? "⇄" : "→"} <span class="name">${esc(comboLabel(r.b))}</span>${r.swap ? ` <span class="muted">（入れ替え）</span>` : ""}</span><button class="x" title="外す" aria-label="外す" data-rmkey="${esc(r.a)}|${r.swap ? esc(r.b) : ""}">×</button></li>`).join("")}${acts
+    <ul class="apps">${rows.map((r) => `<li><span class="path"><span class="name">${esc(keyLabel(r.a))}</span> ${r.swap ? "⇄" : "→"} <span class="name">${esc(comboLabel(r.b))}</span>${r.swap ? ` <span class="muted">入れ替え</span>` : ""}</span><button class="x" title="外す" aria-label="外す" data-rmkey="${esc(r.a)}|${r.swap ? esc(r.b) : ""}">×</button></li>`).join("")}${acts
       .map(([k, a]) => `<li><span class="path"><span class="name">${esc(keyLabel(k))}</span> → <span data-msum="rm|${esc(k)}">${esc(keyActionText(a))}</span></span>
         ${a.type === "macro" ? `<button class="btn" data-mrec="rm|${esc(k)}">${recording && recording.sumKey === "rm|" + k ? "記録を止める" : "記録し直す"}</button><button class="btn" data-medit="rm|${esc(k)}">${editingMacro === "rm|" + k ? "編集を閉じる" : "編集"}</button>` : ""}
         ${a.enabled === false ? `<button class="btn" data-rmon="${esc(k)}">中身を確かめたので有効にする</button>` : ""}
@@ -922,11 +960,11 @@ const kmDevs = (cap) => ((S.status && S.status.devices) || []).filter((d) => !d.
 function kmNote() {
   const ok = kmDevs("keymap_ok"), todo = kmDevs("keymap").filter((d) => !(d.capabilities || []).includes("keymap_ok"));
   let h = "";
-  if (ok.length) h += `<p class="muted small" style="max-width:640px">${esc(ok.map((d) => d.name).join("、"))} では、別のキー・組み合わせ・無効は、キーボード自体に入れます（G HUB と同じ仕組み）。G HUB がキーボードに入れた割り当て（音量など）より優先します。ほかのキーボードには、これまでどおり Windows 側で置き換えます。2 つのキーの入れ替えは、Windows 側だけで置き換えます。テンキーなど番号の分からないキーは、覚えさせるまで Windows 側で置き換えます。</p>`
+  if (ok.length) h += `<p class="muted small" style="max-width:640px">${esc(ok.map((d) => d.name).join("、"))} では、別のキー・組み合わせ・無効の割り当てを、キーボード自体に入れます。G HUB がキーボードに入れた割り当てより、こちらが優先します。ほかのキーボードには、これまでどおり Windows 側で置き換えます。2 つのキーの入れ替えは Windows 側だけで置き換えます。テンキーなど番号の分からないキーは、覚えさせるまで Windows 側で置き換えます。</p>`
     + ok.map((d) => `<div class="row small" style="margin:-4px 0 12px"><button class="btn" data-kmlearn="${esc(d.unit_id)}">${esc(d.name)}：テンキーなどのキーを覚えさせる</button><span class="muted" data-kmcheckmsg="${esc(d.unit_id)}"></span></div>`).join("");
   for (const d of todo) {
-    h += `<div class="notice"><div><b>${esc(d.name)}：キーの番号をまだ確かめていません</b>この機種は、割り当てをキーボード自体に入れられます。ただ、キーの番号がこの機種でも同じかをまだ確かめていないため、今は Windows 側で置き換えています（番号が違うと別のキーが変わるため）。確かめると、G HUB がキーボードに入れた割り当て（音量など）も変えられるようになります。
-      <div class="row" style="margin-top:8px"><button class="btn" data-kmcheck="${esc(d.unit_id)}">キーの番号を確かめる（5 つのキーを押します）</button><span class="muted" data-kmcheckmsg="${esc(d.unit_id)}"></span></div></div></div>`;
+    h += `<div class="notice"><div><b>${esc(d.name)}：キーの番号をまだ確かめていません</b>この機種は、割り当てをキーボード自体に入れられます。ただ、キーの番号がこの機種でも同じかをまだ確かめていません。番号が違うと別のキーが変わってしまうため、今は Windows 側で置き換えています。確かめると、G HUB がキーボードに入れた割り当ても変えられるようになります。
+      <div class="row" style="margin-top:8px"><button class="btn" data-kmcheck="${esc(d.unit_id)}">キーの番号を確かめる</button><span class="muted" data-kmcheckmsg="${esc(d.unit_id)}"></span></div></div></div>`;
   }
   return h;
 }
@@ -965,7 +1003,7 @@ function kmRecorded(done, patch) {
   S.configRev = done.rev;
   if (same) draftBase = done.rev;
 }
-const KM_LEARN_LABEL = { ScrollLock: "ScrollLock", MetaRight: "右 Win", ContextMenu: "アプリケーション（メニュー）", IntlBackslash: "左 Shift の右の \\ ／ < キー", IntlRo: "ろ", IntlYen: "¥", Convert: "変換", NonConvert: "無変換", KanaMode: "カタカナひらがな",
+const KM_LEARN_LABEL = { ScrollLock: "ScrollLock", MetaRight: "右 Win", ContextMenu: "アプリケーションキー", IntlBackslash: "左 Shift の右の \\ ／ < キー", IntlRo: "ろ", IntlYen: "¥", Convert: "変換", NonConvert: "無変換", KanaMode: "カタカナひらがな",
   NumLock: "テンキーの NumLock", NumpadDivide: "テンキーの /", NumpadMultiply: "テンキーの *", NumpadSubtract: "テンキーの -", NumpadAdd: "テンキーの +", NumpadEnter: "テンキーの Enter", NumpadDecimal: "テンキーの .",
   Numpad0: "テンキーの 0", Numpad1: "テンキーの 1", Numpad2: "テンキーの 2", Numpad3: "テンキーの 3", Numpad4: "テンキーの 4", Numpad5: "テンキーの 5", Numpad6: "テンキーの 6", Numpad7: "テンキーの 7", Numpad8: "テンキーの 8", Numpad9: "テンキーの 9" };
 // Learn key numbers the keyboard's list does not tell (number pad, ISO keys ...): each unknown
@@ -1013,7 +1051,7 @@ async function keymapLearnRun(unit, msg, after) {
     if (keep) kmRecorded(done, (c) => { const m = ((c.keyboard_keys = c.keyboard_keys || {})[done.model] = c.keyboard_keys[done.model] || {}); for (const [k, n] of Object.entries(learned)) m[k] = n.toString(16).padStart(2, "0"); });
   } catch (err) { msg.textContent = err.message; return; }
   const n = Object.keys(learned).length;
-  msg.textContent = result === "ok" ? `覚えました（${n} キー）。キーボードは元に戻しました` : result === "timeout" ? `時間切れでやめました（${n} キー覚えました）` : `やめました（${n} キー覚えました）`;
+  msg.textContent = result === "ok" ? `${n} キーを覚えました。キーボードは元に戻しました` : result === "timeout" ? `時間切れでやめました。${n} キーは覚えました` : `やめました。${n} キーは覚えました`;
 }
 async function keymapCheckRun(unit, msg) {
   let r;
@@ -1023,7 +1061,7 @@ async function keymapCheckRun(unit, msg) {
   await new Promise((res) => {
     let timer;
     const ask = () => {
-      msg.textContent = `${i + 1}/${keys.length}：キーボードの「${KM_CHECK_LABEL[keys[i][0]] || keys[i][0]}」を押してください（Esc でやめる）`;
+      msg.textContent = `${i + 1}/${keys.length}：キーボードの「${KM_CHECK_LABEL[keys[i][0]] || keys[i][0]}」を押してください。やめるときは Esc`;
       clearTimeout(timer);
       timer = setTimeout(() => { result = "timeout"; done(); }, 20000);
     };
@@ -1046,11 +1084,11 @@ async function keymapCheckRun(unit, msg) {
     if (result === "ok") {
       // Recorded in the settings file: the draft follows, so saving it keeps the record.
       kmRecorded(done, (c) => (c.verified_keyboards = c.verified_keyboards || []).includes(done.model) || c.verified_keyboards.push(done.model));
-      msg.textContent = "確かめました。この機種には、割り当てをキーボード自体に入れます（数秒で反映）";
+      msg.textContent = "確かめました。この機種には割り当てをキーボード自体に入れます。数秒で反映します";
       return true;
     }
   } catch (err) { msg.textContent = err.message; return; }
-  msg.textContent = result === "wrong" ? `番号が合いませんでした（「${KM_CHECK_LABEL[keys[i][0]] || keys[i][0]}」で ${got} が届きました）。この機種は Windows 側で置き換えます。押し間違えたときは、もう一度どうぞ`
+  msg.textContent = result === "wrong" ? `番号が合いませんでした。「${KM_CHECK_LABEL[keys[i][0]] || keys[i][0]}」を押したのに、${got} が届きました。この機種は Windows 側で置き換えます。押し間違えたときは、もう一度確かめてください`
     : result === "timeout" ? "時間切れでやめました。キーボードは元に戻しました" : "やめました。キーボードは元に戻しました";
 }
 
@@ -1076,7 +1114,7 @@ function startKeyPick(btn, select) {
       select.value = k; select.dispatchEvent(new Event("change"));
       // A key the keyboard itself turns into a media key (set in G HUB) arrives as that.
       const kbOwn = /^(PlayPause|NextTrack|PrevTrack|MediaStop|VolumeMute|VolumeUp|VolumeDown)$/.test(k) && ((S.status && S.status.devices) || []).some((d) => (d.capabilities || []).includes("keymap"));
-      if (msg) msg.textContent = kbOwn ? "キーボードがこのキーを「" + keyLabel(k) + "」として送っています（G HUB でキーボードに入れた割り当て）。元のキー（PrintScreen など）を変えるときは、一覧から選んでください" : "";
+      if (msg) msg.textContent = kbOwn ? "キーボードがこのキーを「" + keyLabel(k) + "」として送っています。G HUB でキーボードに入れた割り当てです。元のキーを変えるときは、一覧から選んでください" : "";
     }
     else if (msg) msg.textContent = "このキーは割り当てに使えません。一覧から選んでください";
     // Let the key-up arrive (and be swallowed) before listening ends, so Alt does not open a menu.
@@ -1089,7 +1127,9 @@ function startKeyPick(btn, select) {
   window.addEventListener("keyup", keyPick.swallow, true);
 }
 // "Press to enter": the next key with the modifiers held fills the box ("Ctrl+Shift+C").
-function startComboPick(btn, input, onDone) {
+// `positional`: name keys by their place (what a mouse stores: the keyboard layout of the PC
+// turns it into a character), not by what this PC's layout makes of them.
+function startComboPick(btn, input, onDone, positional) {
   const again = keyPick && keyPick.btn === btn;
   endKeyPick();
   if (again) return;
@@ -1097,7 +1137,7 @@ function startComboPick(btn, input, onDone) {
   const onKey = (e) => {
     swallow(e);
     if (MODIFIER_CODES.test(e.code)) return; // wait for the key itself
-    const k = keyName(e);
+    const k = positional ? MACRO_KEY[e.code] : keyName(e);
     if (!k) { btn.textContent = "このキーは使えません…"; return; }
     const v = [e.ctrlKey && "Ctrl", e.shiftKey && "Shift", e.altKey && "Alt", e.metaKey && "Win", k].filter(Boolean).join("+");
     input.value = v;
@@ -1143,14 +1183,14 @@ function wireRemap(p) {
       const b = f.to;
       if (!b) { msg.textContent = "送るキーを選んでください"; return; }
       if (a === b) { msg.textContent = "同じキーには割り当てられません"; return; }
-      if (f.swap && /^Mouse/.test(b)) { msg.textContent = "マウスのボタンとは入れ替えられません（キーからクリックへの一方向だけです）"; return; }
+      if (f.swap && /^Mouse/.test(b)) { msg.textContent = "マウスのボタンとは入れ替えられません。キーをクリックに変えることはできます"; return; }
       for (const k of f.swap ? [a, b] : [a]) free(k);
       p.remap = p.remap || {};
       p.remap[a] = b;
       if (f.swap) p.remap[b] = a;
     } else if (f.kind === "combo") {
       const v = f.combo.trim();
-      if (!v) { msg.textContent = "組み合わせを入れてください（押して入力もできます）"; return; }
+      if (!v) { msg.textContent = "組み合わせを入れてください。「押して入力」で、実際に押して入れることもできます"; return; }
       // The resident parses it the same way; refuse here what it would refuse.
       try { await rpc("testCombo", { keys: v }); } catch (e) { msg.textContent = e.message; return; }
       free(a);
@@ -1187,7 +1227,7 @@ function wireRemap(p) {
   ed.querySelectorAll("[data-rmshow]").forEach((x) => x.addEventListener("click", async () => {
     const k = x.dataset.rmshow, a = p.key_actions[k], out = ed.querySelector(`[data-rmout="${CSS.escape(k)}"]`);
     out.hidden = false;
-    out.textContent = "送る内容（いまは送りません）：" + (a.type === "macro" ? macroSteps(a.steps, true) : await inputSteps(a.type, a.type === "keys" ? a.keys : [a.path, a.args].filter(Boolean).join(" "), a.enabled));
+    out.textContent = "押したときに送る内容：" + (a.type === "macro" ? macroSteps(a.steps, true) : await inputSteps(a.type, a.type === "keys" ? a.keys : [a.path, a.args].filter(Boolean).join(" "), a.enabled));
   }));
 }
 
@@ -1205,16 +1245,16 @@ function renderEditor() {
     <h2>このプロファイルを使うアプリ</h2>
     <ul class="apps">${(p.apps || []).map((a, i) => `<li><span class="path"><span class="name">${esc(appName(a.path || a.exe_name))}</span> <span class="muted">${esc(a.path || "ファイル名で一致")}</span></span><button class="x" title="外す" aria-label="外す" data-rm="${i}">×</button></li>`).join("") || `<li class="muted">まだありません。下で追加してください</li>`}</ul>
     <div class="row"><select id="appPick" style="max-width:520px;flex:1"></select><button class="btn" id="addApp">追加</button></div>
-    <div class="row" style="margin-top:8px"><input type="text" id="appPath" placeholder="実行ファイルのフルパス（C:\\Games\\game.exe）" style="flex:1;max-width:520px"><button class="btn" id="addPath">パスで追加</button></div>`}
+    <div class="row" style="margin-top:8px"><input type="text" id="appPath" placeholder="実行ファイルのフルパス" style="flex:1;max-width:520px"><button class="btn" id="addPath">パスで追加</button></div>`}
     ${remapBlock(p)}
     <h2>機器</h2>
     ${devs.length ? "" : `<p class="muted">${
       (S.ghubWriters || []).length && !S.allowWithGhub
-        ? "G HUB が動いているあいだは機器を調べないため、ここに機器が出ません。G HUB を終了すると設定できます（アプリの登録はいまでもできます）"
+        ? "G HUB が動いているあいだは機器を調べないため、ここに機器が出ません。G HUB を終了すると設定できます。アプリの登録はいまでもできます"
         : "設定できる機器が見つかりません。常駐が動いていて、機器がつながっているか確かめてください"
     }</p>`}
     ${devs.map((d) => deviceBlock(p, d)).join("")}
-    ${protectedDevs.map((d) => `<div class="devblock"><h3>${esc(d.name)} <span class="lock">${lockSvg}保護中</span></h3><p class="muted" style="margin:0">保護の一覧（protect.json）にあるため、この機器の設定は変えません</p></div>`).join("")}
+    ${protectedDevs.map((d) => `<div class="devblock"><h3>${esc(d.name)} <span class="lock">${lockSvg}保護中</span></h3><p class="muted" style="margin:0">保護の一覧 protect.json に入っているため、この機器の設定は変えません</p></div>`).join("")}
     ${draft.profiles.length > 1 ? `<h2>ほかのプロファイルと比べる</h2>
     <select id="diffWith" style="max-width:320px"><option value="">比べる相手を選ぶ</option>${draft.profiles
       .filter((x) => x.id !== p.id)
@@ -1333,7 +1373,7 @@ function renderEditor() {
   }));
   ed.querySelectorAll("[data-klearn]").forEach((b) => b.addEventListener("click", async () => {
     const [u, kind, ph] = b.dataset.klearn.split("|"), msg = ed.querySelector(`[data-kmsg="${u}"]`);
-    ed.querySelectorAll("[data-kpick],[data-klearn]").forEach((x) => (x.disabled = true)); if (msg) msg.textContent = "このキーを実物のキーボードで押してください（10 秒）";
+    ed.querySelectorAll("[data-kpick],[data-klearn]").forEach((x) => (x.disabled = true)); if (msg) msg.textContent = "10 秒以内に、このキーを実物のキーボードで押してください";
     try {
       const r = await rpc("pickKey", { key: u });
       if (r.id) {
@@ -1349,7 +1389,7 @@ function renderEditor() {
   ed.querySelectorAll("[data-kclear]").forEach((b) => b.addEventListener("click", () => { keySel[b.dataset.kclear]?.clear(); renderEditor(); }));
   ed.querySelectorAll("[data-kpick]").forEach((b) => b.addEventListener("click", async () => {
     const u = b.dataset.kpick, msg = ed.querySelector(`[data-kmsg="${u}"]`);
-    ed.querySelectorAll("[data-kpick],[data-klearn]").forEach((x) => (x.disabled = true)); msg.textContent = "キーボードのキーを 1 つ押してください（10 秒）";
+    ed.querySelectorAll("[data-kpick],[data-klearn]").forEach((x) => (x.disabled = true)); msg.textContent = "10 秒以内に、キーボードのキーを 1 つ押してください";
     try {
       const r = await rpc("pickKey", { key: u });
       if (r.id) { (keySel[u] || (keySel[u] = new Set())).add(r.id); renderEditor(); return; }
@@ -1445,14 +1485,14 @@ async function inputSteps(kind, value, enabled) {
   }
   if (kind === "run") {
     if (!value) return "起動するファイルが入っていません";
-    if (enabled === false) return `${value} は起動しません（読み込んだ設定の起動は、確かめて有効にするまで止めてあります）`;
-    return `${value} を起動する（いまの権限のまま）`;
+    if (enabled === false) return `${value} は起動しません。読み込んだ設定の起動は中身を確かめて有効にするまで止めてあります`;
+    return `${value} を、いまの権限のまま起動する`;
   }
   return value || "";
 }
 function showTest(where, text) {
   const el = where.querySelector(".testout") || where.appendChild(Object.assign(document.createElement("div"), { className: "testout" }));
-  el.textContent = "送る内容（いまは送りません）：" + text;
+  el.textContent = "押したときに送る内容：" + text;
 }
 function wireTests(ed) {
   ed.querySelectorAll("[data-gtest]").forEach((b) => b.addEventListener("click", () => {
@@ -1461,7 +1501,7 @@ function wireTests(ed) {
     const a = (((p.devices || {})[unit] || {}).gkeys || {})[g];
     if (!a) return;
     const guard = ((((p.devices || {})[unit] || {}).guards || {})[g] || {}).type;
-    const how = guard === "hold" ? "（長押ししたときに）" : guard === "double" ? "（2 回押したときに）" : "";
+    const how = guard === "hold" ? "長押ししたとき：" : guard === "double" ? "2 回押したとき：" : "";
     const row = b.closest(".gk");
     if (a.type === "macro") return showTest(row, how + macroSteps(a.steps, true));
     inputSteps(a.type, a.type === "keys" ? a.keys : [a.path, a.args].filter(Boolean).join(" "), a.enabled).then((t) => showTest(row, how + t));
@@ -1483,7 +1523,7 @@ function analogTable(a) {
     const hist = new Map();
     for (const [, v] of f.keys) hist.set(v, (hist.get(v) || 0) + 1);
     const parts = [...hist].sort((x, y) => y[1] - x[1]).map(([v, n]) => `${mm(v)}：${num(n)} キー`);
-    return `<tr><td>${esc(f.kind === "不明" ? `ほかの設定（ファイル ${f.id}）` : f.kind)}</td><td>${esc(parts.join("、"))}</td></tr>`;
+    return `<tr><td>${esc(f.kind === "不明" ? `ほかの設定・ファイル ${f.id}` : f.kind)}</td><td>${esc(parts.join("、"))}</td></tr>`;
   });
   return `${a.travel ? `<p class="muted small">ストローク ${mm(a.travel)}</p>` : ""}${rows.length ? `<table><thead><tr><th>項目</th><th>値</th></tr></thead><tbody>${rows.join("")}</tbody></table>` : `<p class="muted">保存された値が見つかりませんでした</p>`}`;
 }
@@ -1555,7 +1595,7 @@ function macroKey(e) {
   if (e.repeat) return;
   const key = keyName(e);
   const sum = document.querySelector(`[data-msum="${CSS.escape(recording.sumKey)}"]`);
-  if (!key) { if (sum) sum.textContent = `このキー（${e.code}）は記録できません`; return; }
+  if (!key) { if (sum) sum.textContent = `${e.code} は記録できません`; return; }
   const now = e.timeStamp;
   const wait = recording.last == null ? 0 : Math.min(MACRO_WAIT_MAX, Math.round(now - recording.last));
   recording.last = now;
@@ -1574,6 +1614,8 @@ function endRecording() {
   const r = recording; recording = null;
   window.removeEventListener("keydown", macroKey, true);
   window.removeEventListener("keyup", macroKey, true);
+  // A macro for the mouse itself (device page): kept until "マウスに保存", not in the draft.
+  if (r.device) { if (r.steps.length) r.done(null, r.steps); return; }
   const p = draft && draft.profiles.find((x) => x.id === r.pid);
   if (p && r.steps.length) { r.done(p, r.steps); markDirty(); }
 }
@@ -1607,7 +1649,7 @@ function wireMacros(p, ed) {
     b.textContent = "記録を止める";
     b.blur(); // keys must not press the button again
     const sum = ed.querySelector(`[data-msum="${CSS.escape(sumKey)}"]`);
-    if (sum) sum.textContent = "記録中：キーを押してください（止めるときはこのボタン）";
+    if (sum) sum.textContent = "記録中です。キーを押してください。止めるときは、このボタンを押します";
     window.addEventListener("keydown", macroKey, true);
     window.addEventListener("keyup", macroKey, true);
   }));
@@ -1615,7 +1657,7 @@ function wireMacros(p, ed) {
 
 // ---- macro editor: change the steps, their pauses and how a press plays the macro ----
 let editingMacro = null; // "rm|<key>" or "<unit>|G<n>"
-const MACRO_MODES = [["once", "1 回だけ（再生中にもう一度押すと止める）"], ["while_held", "押しているあいだくり返す"], ["toggle", "押すたびにオン・オフ（オンのあいだくり返す）"]];
+const MACRO_MODES = [["once", "1 回だけ"], ["while_held", "押しているあいだくり返す"], ["toggle", "押すたびにくり返しをオン・オフ"]];
 const isWaitStep = (x) => /^wait$/i.test(x.key);
 let mAdd = { key: "", kind: "tap", ms: 50 };
 function macroOf(p, key) {
@@ -1623,35 +1665,46 @@ function macroOf(p, key) {
   if (u === "rm") return (p.key_actions || {})[k];
   return (((p.devices || {})[u] || {}).gkeys || {})[k];
 }
-function macroEditor(key, a) {
+function macroEditor(key, a, onceOnly) {
   const steps = a.steps || [];
   const names = S.remapKeys || [];
   const rows = steps.map((x, i) => `<tr>
       <td class="num">${i + 1}</td>
-      <td><input type="number" min="0" max="10000" step="10" data-mwait="${i}" value="${x.wait || 0}" aria-label="${i + 1} の前に待つ時間（ms）" style="width:88px"> <span class="muted small">ms</span></td>
+      <td><input type="number" min="0" max="10000" step="10" data-mwait="${i}" value="${x.wait || 0}" aria-label="${i + 1} の前に待つミリ秒" style="width:88px"> <span class="muted small">ms</span></td>
       <td>${isWaitStep(x) ? `<span class="muted">待つだけ</span>` : `${esc(keyLabel(x.key))} を <select data-mup="${i}" aria-label="${i + 1} の操作" style="width:auto"><option value="">押す</option><option value="1" ${x.up ? "selected" : ""}>離す</option></select>`}</td>
       <td class="ops"><button class="btn" data-mmv="${i}|-1" ${i ? "" : "disabled"} aria-label="上へ">↑</button><button class="btn" data-mmv="${i}|1" ${i < steps.length - 1 ? "" : "disabled"} aria-label="下へ">↓</button><button class="x" data-mdel="${i}" title="消す" aria-label="消す">×</button></td>
     </tr>`).join("");
   const f = mAdd;
   return `<div class="medit" data-mkey="${esc(key)}">
-    <div class="row small" style="gap:12px;flex-wrap:wrap"><label for="mMode">押したときの動き</label>
-      <select id="mMode" data-mmode style="width:auto">${MACRO_MODES.map(([v, l]) => `<option value="${v}" ${(a.mode || "once") === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+    ${onceOnly ? `<p class="small muted" style="margin:0">マウスに保存するマクロは、押すたびに 1 回動きます</p>` : `<div class="row small" style="gap:12px;flex-wrap:wrap"><label for="mMode">押したときの動き</label>
+      <select id="mMode" data-mmode style="width:auto">${MACRO_MODES.map(([v, l]) => `<option value="${v}" ${(a.mode || "once") === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>`}
     <table class="binds msteps"><thead><tr><th class="num">#</th><th>その前に待つ</th><th>操作</th><th></th></tr></thead>
       <tbody>${rows || `<tr><td colspan="4" class="muted">操作がありません。下で足すか、記録してください</td></tr>`}</tbody></table>
-    <div class="row small" style="gap:8px;flex-wrap:wrap">
-      <select id="mAddKind" aria-label="足す操作" style="width:auto">
-        <option value="tap" ${f.kind === "tap" ? "selected" : ""}>タップ（押して、指定の時間のあと離す）</option>
-        <option value="down" ${f.kind === "down" ? "selected" : ""}>押す（押したまま）</option>
-        <option value="up" ${f.kind === "up" ? "selected" : ""}>離す</option>
-        <option value="wait" ${f.kind === "wait" ? "selected" : ""}>待つ</option>
-      </select>
-      ${f.kind === "wait" ? "" : `<select id="mAddKey" aria-label="キー" style="width:auto"><option value="">キーを選ぶ</option>${names.map((k) => `<option value="${esc(k)}" ${k === f.key ? "selected" : ""}>${esc(keyLabel(k))}</option>`).join("")}</select><button class="btn" data-mpick>キーを押して選ぶ</button>`}
-      ${f.kind === "tap" || f.kind === "wait" ? `<label class="row" style="margin:0;gap:4px">${f.kind === "tap" ? "押している時間" : "待つ時間"}<input type="number" id="mAddMs" min="0" max="10000" step="10" value="${f.ms}" style="width:88px"> ms</label>` : ""}
-      <button class="btn" data-madd>末尾に足す</button><span class="muted" data-mmsg></span>
+    <div class="msec">
+      <div class="mhead">操作を足す <span class="muted">選んだ操作を、マクロの最後に足します</span></div>
+      <div class="row small" style="gap:8px;flex-wrap:wrap">
+        <select id="mAddKind" aria-label="足す操作" style="width:auto">
+          <option value="tap" ${f.kind === "tap" ? "selected" : ""}>タップ</option>
+          <option value="down" ${f.kind === "down" ? "selected" : ""}>押す</option>
+          <option value="up" ${f.kind === "up" ? "selected" : ""}>離す</option>
+          <option value="wait" ${f.kind === "wait" ? "selected" : ""}>待つ</option>
+        </select>
+        ${f.kind === "wait" ? "" : `<select id="mAddKey" aria-label="キー" style="width:auto"><option value="">キーを選ぶ</option>${names.map((k) => `<option value="${esc(k)}" ${k === f.key ? "selected" : ""}>${esc(keyLabel(k))}</option>`).join("")}</select><button class="btn" data-mpick>キーを押して選ぶ</button>`}
+        ${f.kind === "tap" || f.kind === "wait" ? `<label class="row" style="margin:0;gap:4px">${f.kind === "tap" ? "押している時間" : "待つ時間"}<input type="number" id="mAddMs" min="0" max="10000" step="10" value="${f.ms}" style="width:80px"> ms</label>` : ""}
+        <button class="btn" data-madd>最後に足す</button>
+      </div>
+      <p class="mmsg small muted" data-mmsg></p>
     </div>
-    <div class="row small" style="gap:8px;flex-wrap:wrap">
-      <label class="row" style="margin:0;gap:4px">待ち時間をすべて<input type="number" id="mAllMs" min="0" max="10000" step="10" value="50" style="width:88px"> ms に</label><button class="btn" data-mall>そろえる</button>
-      <span class="muted">${esc(macroSummary(steps))}</span>
+    <div class="msec">
+      <div class="mhead">時間をまとめて変える <span class="muted">記録した時間がばらばらなときに、同じ長さにそろえます。「待つ」の操作の時間は変えません</span></div>
+      <div class="row small" style="gap:8px;flex-wrap:wrap">
+        <label class="row" style="margin:0;gap:4px">押してから離すまでの時間をすべて<input type="number" id="mHoldMs" min="0" max="10000" step="10" value="50" style="width:80px"> ms に</label><button class="btn" data-mall="hold">変える</button>
+      </div>
+      <div class="row small" style="gap:8px;flex-wrap:wrap">
+        <label class="row" style="margin:0;gap:4px">離してから次を押すまでの時間をすべて<input type="number" id="mGapMs" min="0" max="10000" step="10" value="50" style="width:80px"> ms に</label><button class="btn" data-mall="gap">変える</button>
+      </div>
+    </div>
+    <p class="small muted" style="margin:0">全体：${esc(macroSummary(steps))}</p>
     </div></div>`;
 }
 function wireMacroEditor(p, ed) {
@@ -1665,9 +1718,12 @@ function wireMacroEditor(p, ed) {
   // The action is looked up at each edit: enabling an imported macro replaces its object.
   const key = box.dataset.mkey;
   if (!macroOf(p, key)) { editingMacro = null; return; }
-  const cur = () => macroOf(p, key);
-  const changed = () => { markDirty(); renderEditor(); };
-  box.querySelector("[data-mmode]").addEventListener("change", (e) => { if (e.target.value === "once") delete cur().mode; else cur().mode = e.target.value; changed(); });
+  wireMacroSteps(box, () => macroOf(p, key), () => { markDirty(); renderEditor(); }, renderEditor);
+}
+// The controls of a macro editor: `cur()` gives the macro ({steps, mode}), `changed()` after an
+// edit, `redraw()` for changes of the add form only.
+function wireMacroSteps(box, cur, changed, redraw) {
+  box.querySelector("[data-mmode]")?.addEventListener("change", (e) => { if (e.target.value === "once") delete cur().mode; else cur().mode = e.target.value; changed(); });
   box.querySelectorAll("[data-mwait]").forEach((i) => i.addEventListener("change", () => {
     cur().steps[+i.dataset.mwait].wait = Math.max(0, Math.min(MACRO_WAIT_MAX, Math.round(+i.value || 0)));
     if (!cur().steps[+i.dataset.mwait].wait) delete cur().steps[+i.dataset.mwait].wait;
@@ -1685,7 +1741,7 @@ function wireMacroEditor(p, ed) {
     changed();
   }));
   box.querySelectorAll("[data-mdel]").forEach((b) => b.addEventListener("click", () => { cur().steps.splice(+b.dataset.mdel, 1); changed(); }));
-  box.querySelector("#mAddKind").addEventListener("change", (e) => { mAdd.kind = e.target.value; mAdd.ms = e.target.value === "wait" ? 100 : 50; renderEditor(); });
+  box.querySelector("#mAddKind").addEventListener("change", (e) => { mAdd.kind = e.target.value; mAdd.ms = e.target.value === "wait" ? 100 : 50; redraw(); });
   box.querySelector("#mAddKey")?.addEventListener("change", (e) => (mAdd.key = e.target.value));
   box.querySelector("#mAddMs")?.addEventListener("input", (e) => (mAdd.ms = Math.max(0, Math.min(MACRO_WAIT_MAX, Math.round(+e.target.value || 0)))));
   const pick = box.querySelector("[data-mpick]");
@@ -1703,11 +1759,17 @@ function wireMacroEditor(p, ed) {
     }
     changed();
   });
-  box.querySelector("[data-mall]").addEventListener("click", () => {
-    const v = Math.max(0, Math.min(MACRO_WAIT_MAX, Math.round(+box.querySelector("#mAllMs").value || 0)));
-    cur().steps.forEach((x) => { if (v) x.wait = v; else delete x.wait; });
+  // "hold": the wait before each release; "gap": the wait before each press (not the first
+  // step's). Wait-only steps keep theirs.
+  box.querySelectorAll("[data-mall]").forEach((b) => b.addEventListener("click", () => {
+    const hold = b.dataset.mall === "hold";
+    const v = Math.max(0, Math.min(MACRO_WAIT_MAX, Math.round(+box.querySelector(hold ? "#mHoldMs" : "#mGapMs").value || 0)));
+    cur().steps.forEach((x, i) => {
+      if (isWaitStep(x) || (hold ? !x.up : x.up || i === 0)) return;
+      if (v) x.wait = v; else delete x.wait;
+    });
     changed();
-  });
+  }));
 }
 
 // ---- compare two profiles: only what differs ----
@@ -1753,8 +1815,8 @@ function diffProfiles(a, b) {
     // Everything that changes what a press does: the action's fields and the guard's timing.
     const show = (x, gd) => {
       if (!x) return "なし";
-      let t = x.type === "keys" ? x.keys : x.type === "macro" ? macroSummary(x.steps) + " " + (x.steps || []).map((s) => `${s.wait || 0}:${s.key}${s.up ? "^" : "v"}`).join(",") + (x.enabled === false ? "（停止中）" : "") : "起動：" + x.path + (x.args ? " " + x.args : "") + (x.enabled === false ? "（停止中）" : "");
-      if (gd) t += gd.type === "hold" ? `（${gd.ms} ms 長押し）` : `（${gd.ms} ms 以内に 2 回）`;
+      let t = x.type === "keys" ? x.keys : x.type === "macro" ? macroSummary(x.steps) + " " + (x.steps || []).map((s) => `${s.wait || 0}:${s.key}${s.up ? "^" : "v"}`).join(",") + (x.enabled === false ? "・停止中" : "") : "起動：" + x.path + (x.args ? " " + x.args : "") + (x.enabled === false ? "・停止中" : "");
+      if (gd) t += gd.type === "hold" ? `・${gd.ms} ms 長押し` : `・${gd.ms} ms 以内に 2 回`;
       return t;
     };
     for (const g of [...keys].sort()) {
@@ -1768,7 +1830,7 @@ function diffProfiles(a, b) {
   for (const k of [...new Set([...Object.keys(ra), ...Object.keys(rb), ...Object.keys(ka), ...Object.keys(kb)])].sort()) {
     if (full(ra, ka, k) === full(rb, kb, k)) continue;
     const xa = shown(ra, ka, k), xb = shown(rb, kb, k);
-    rows.push([`${keyLabel(k)} を押すと`, xa, xb + (xa === xb ? "（中身が違う）" : "")]);
+    rows.push([`${keyLabel(k)} を押すと`, xa, xb + (xa === xb ? "・中身が違う" : "")]);
   }
   if (!rows.length) return `<p class="muted">違いはありません</p>`;
   return `<table><thead><tr><th>項目</th><th>${esc(a.name)}</th><th>${esc(b.name)}</th></tr></thead><tbody>${rows
@@ -1843,7 +1905,7 @@ function anLayout(kind) {
     [["Shift", "25", 2.25], ...z, ["Shift", "41", 2.75], ...up],
     bottom];
 }
-const KBD_KINDS = [["jis", "日本語配列"], ["ansi", "英語配列（ANSI）"], ["iso", "ヨーロッパ配列（ISO）"]];
+const KBD_KINDS = [["jis", "日本語配列"], ["ansi", "英語配列"], ["iso", "ヨーロッパ配列"]];
 // Layout codes seen on real keyboards (0x4540). Others start as English and can be switched.
 const KBD_BY_CODE = { 0x0a: "jis" };
 // Browser storage for per-PC conveniences; kept in memory too, for when storage is unavailable.
@@ -1872,7 +1934,7 @@ function kbdResolve(kind) {
 }
 // Keys chosen in the keyboard drawing, per device (kept across redraws of the editor).
 const keySel = {};
-const LIGHT_KINDS = [["fixed", "固定色"], ["keys", "キーごとの色"], ["breathing", "呼吸（ゆっくり明滅）"], ["cycle", "虹色に変わる"], ["wave", "虹の波"], ["ripple", "押したキーから波紋"], ["off", "消灯"]];
+const LIGHT_KINDS = [["fixed", "固定色"], ["keys", "キーごとの色"], ["breathing", "呼吸"], ["cycle", "虹色に変わる"], ["wave", "虹の波"], ["ripple", "押したキーから波紋"], ["off", "消灯"]];
 // Period of one round (ms): range and default. The keyboard accepts 500-60000 (config check).
 const LIGHT_SPEEDS = { breathing: { min: 1000, max: 20000, def: 5000 }, cycle: { min: 1000, max: 60000, def: 8000 }, wave: { min: 1000, max: 20000, def: 4000 } };
 const WAVE_DIRS = [[1, "左から右"], [6, "右から左"], [2, "上から下"], [7, "下から上"], [3, "中央から外へ"], [8, "外から中央へ"]];
@@ -1886,9 +1948,9 @@ function lightText(x) {
 // Key assignments the keyboard itself makes (as G HUB sets them): key number -> what it sends,
 // by key position ("KeyZ", "ControlLeft+KeyC", "ShiftLeft", "AudioVolumeUp", "Disabled").
 const KM_MODS = { ControlLeft: "左 Ctrl", ShiftLeft: "左 Shift", AltLeft: "左 Alt", MetaLeft: "左 Win", ControlRight: "右 Ctrl", ShiftRight: "右 Shift", AltRight: "右 Alt", MetaRight: "右 Win" };
-const KM_MEDIA = { AudioVolumeUp: "音量を上げる", AudioVolumeDown: "音量を下げる", AudioVolumeMute: "ミュート", MediaPlayPause: "再生／一時停止", MediaTrackNext: "次の曲", MediaTrackPrevious: "前の曲", MediaStop: "停止（メディア）" };
+const KM_MEDIA = { AudioVolumeUp: "音量を上げる", AudioVolumeDown: "音量を下げる", AudioVolumeMute: "ミュート", MediaPlayPause: "再生／一時停止", MediaTrackNext: "次の曲", MediaTrackPrevious: "前の曲", MediaStop: "メディアの停止" };
 function codeLabel(c) {
-  if (c === "Disabled") return "無効（何も送らない）";
+  if (c === "Disabled") return "無効";
   if (KM_MODS[c]) return KM_MODS[c];
   if (KM_MEDIA[c]) return KM_MEDIA[c];
   const n = (S && S.layoutKeys && S.layoutKeys[c]) || MACRO_KEY[c];
@@ -1960,7 +2022,7 @@ function keyBlock(p, d, set) {
   const same = (m) => { const v = ids.map((i) => m[i]); return v.every((x) => x === v[0]) ? v[0] : undefined; };
   const sa = ids.length ? same(ak) : undefined, sr = ids.length ? same(rk) : undefined;
   const slider = (kind, v, label) => `<label class="row small" style="gap:8px"><input type="range" data-kval="${u}|${kind}" min="1" max="${anMax(d.unit_id)}" step="1" value="${v}" aria-label="${label}" style="width:160px"><span data-kmm="${u}|${kind}" class="num">${mm(v)} mm</span></label>`;
-  let edit = `<div class="row small" style="gap:12px;flex-wrap:wrap"><span data-ksel="${u}">${ids.length ? `選んだキー：${esc(ids.map((i) => label[i] || i).join("・"))}（${ids.length}）` : "キーをクリックするか、「押して選ぶ」で選びます"}</span>
+  let edit = `<div class="row small" style="gap:12px;flex-wrap:wrap"><span data-ksel="${u}">${ids.length ? `選んだキー ${ids.length} 個：${esc(ids.map((i) => label[i] || i).join("・"))}` : "キーをクリックするか、「押して選ぶ」で選びます"}</span>
     <button class="btn" data-kpick="${u}">押して選ぶ</button>${ids.length ? `<button class="btn" data-kclear="${u}">選択を解除</button>` : ""}<span class="muted" data-kmsg="${u}"></span></div>`;
   if (ids.length) {
     const aMode = ids.every((i) => i in ak) ? "set" : ids.some((i) => i in ak) ? "mixed" : "";
@@ -1984,13 +2046,13 @@ function keyBlock(p, d, set) {
   const picked = store.get("ahub.layout." + d.unit_id) || "";
   return `<div class="field"><div class="row" style="gap:12px;flex-wrap:wrap"><span class="label" style="margin:0">キーごと</span>
     <select data-klayout="${u}" aria-label="キーボードの配列" style="width:auto">
-      <option value="" ${picked ? "" : "selected"}>配列：自動（${esc(auto)}${code ? "、" + code : ""}）</option>
+      <option value="" ${picked ? "" : "selected"}>配列：自動・${esc(auto)}${code ? "・" + code : ""}</option>
       ${KBD_KINDS.map(([v, l]) => `<option value="${v}" ${picked === v ? "selected" : ""}>配列：${l}</option>`).join("")}
     </select></div>
-    <p class="muted small" style="margin:0">数字は作動点（mm）。オレンジの枠はキーごとに指定したキー、右上の点はキーごとのラピッドトリガー（塗り＝オン、枠だけ＝オフ）</p>
+    <p class="muted small" style="margin:0">数字は作動点で、単位は mm です。オレンジの枠は、キーごとに作動点を指定したキーです。右上の点はキーごとのラピッドトリガーで、塗りつぶしがオン、枠だけがオフです</p>
     <div class="kbd-wrap"><div class="kbd" style="width:calc(18.25 * var(--u));height:calc(6 * var(--u) * 1.3 + 8px)">${keys}</div></div>
     ${rows.flat().some((k) => k[1] && k[1].startsWith("?")) ? `<p class="muted small" style="margin:0 0 8px">点線のキーは番号がまだ分かりません。クリックしてから実物のキーを押すと覚えます</p>` : ""}
-    ${chips ? `<details class="small" style="margin-bottom:8px"><summary>絵に無いキー番号（${extra.length}）</summary><p class="muted" style="margin:4px 0">ほかの配列のキーやテンキーです。実物を押して選ぶと、ここで選ばれます</p><div class="chips">${chips}</div></details>` : ""}
+    ${chips ? `<details class="small" style="margin-bottom:8px"><summary>絵にないキー番号：${extra.length} 個</summary><p class="muted" style="margin:4px 0">ほかの配列のキーやテンキーです。実物を押して選ぶと、ここで選ばれます</p><div class="chips">${chips}</div></details>` : ""}
     <div class="keyedit">${edit}</div></div>`;
 }
 // The keyboard's lighting number of each key in the drawing (PerKeyLightingV2: USB usage - 3,
@@ -2042,7 +2104,7 @@ function lightKeysBlock(p, d, L) {
   return `<div class="field"><p class="muted small" style="margin:0">キーをクリックして選び、色を付けます。色を付けていないキーは下地の色です。配列は作動点の欄と同じものを使います</p>
     <div class="kbd-wrap"><div class="kbd" style="width:calc(18.25 * var(--u));height:calc(6 * var(--u) * 1.3 + 8px)">${keys}</div></div>
     <div class="row small" style="gap:12px;flex-wrap:wrap">
-      <span>${ids.length ? `選んだキー：${esc(ids.map((i) => names[i] || i).join("・"))}（${ids.length}）` : "キーを選んでください"}</span>
+      <span>${ids.length ? `選んだキー ${ids.length} 個：${esc(ids.map((i) => names[i] || i).join("・"))}` : "キーを選んでください"}</span>
       ${ids.length ? `<input type="color" data-lzcolor="${u}" value="${hex6(first)}" aria-label="選んだキーの色">
         <button class="btn" data-lzset="${u}">この色にする</button>
         <button class="btn" data-lzbase="${u}">下地の色に戻す</button>
@@ -2077,7 +2139,7 @@ function deviceBlock(p, d) {
     h += `<div class="field led"><label for="light-${u}">ライト</label>
       <select id="light-${u}" data-light="${u}" style="max-width:240px">
         <option value="" ${k === "" ? "selected" : ""}>${p.default ? "キーボードの光り方のまま" : "デスクトップの設定に従う"}</option>
-        ${LIGHT_KINDS.filter(([v]) => v === k || (fx.length ? fx.includes(v) : v !== "keys" || caps.includes("perkey"))).map(([v, l]) => `<option value="${v}" ${k === v ? "selected" : ""}>${l}${fx.length && !fx.includes(v) ? "（この機器は非対応）" : ""}</option>`).join("")}
+        ${LIGHT_KINDS.filter(([v]) => v === k || (fx.length ? fx.includes(v) : v !== "keys" || caps.includes("perkey"))).map(([v, l]) => `<option value="${v}" ${k === v ? "selected" : ""}>${l}${fx.length && !fx.includes(v) ? "・この機器では使えません" : ""}</option>`).join("")}
       </select>
       ${L && L.color ? `<input type="color" data-lightcolor="${u}" value="${hex6(L.color)}" aria-label="ライトの色">` : ""}
       ${sp ? `<label class="row small" style="gap:8px">1 周<input type="range" data-lightspeed="${u}" min="${sp.min}" max="${sp.max}" step="500" value="${L.period_ms ?? sp.def}" aria-label="1 周の秒数" style="width:140px"><span data-lightsec="${u}" class="num">${((L.period_ms ?? sp.def) / 1000).toFixed(1)} 秒</span></label>` : ""}
@@ -2103,11 +2165,11 @@ function deviceBlock(p, d) {
         <option value="set" ${a != null ? "selected" : ""}>全キーを指定する</option>
       </select>
       ${a != null ? slider("actuation", a, "作動点の深さ") : ""}
-      <span class="muted small">浅いほど軽く反応します（底は ${((anInfo[d.unit_id] && anInfo[d.unit_id].travel) || 25) / 10} mm）</span></div>
+      <span class="muted small">浅いほど軽く反応します。いちばん深いところは ${((anInfo[d.unit_id] && anInfo[d.unit_id].travel) || 25) / 10} mm です</span></div>
     <div class="field led"><label for="rt-${u}">ラピッドトリガー</label>
       <select id="rt-${u}" data-anmode="${u}|rapid_trigger" style="max-width:240px">
         <option value="" ${rt == null ? "selected" : ""}>${keep}</option>
-        <option value="on" ${rt ? "selected" : ""}>オン（全キー）</option>
+        <option value="on" ${rt ? "selected" : ""}>全キーでオン</option>
         <option value="off" ${rt === 0 ? "selected" : ""}>オフ</option>
       </select>
       ${rt ? slider("rapid_trigger", rt, "ラピッドトリガーの感度") : ""}
@@ -2176,7 +2238,7 @@ function disarm(btn) {
 
 // ---- devices ---------------------------------------------------------------
 const devState = { key: null, target: null, gen: 0, data: null, tab: 1, msg: "", err: "" };
-const heroNames = ["左クリック", "右クリック", "ホイールクリック", "戻る（G4）", "進む（G5）", "G6（スナイパー）", "G7（DPI 下げ）", "G8（DPI 上げ）", "G9（プロファイル）", "ホイール右", "ホイール左"];
+const heroNames = ["左クリック", "右クリック", "ホイールクリック", "G4 戻る", "G5 進む", "G6 スナイパー", "G7 DPI 下げ", "G8 DPI 上げ", "G9 プロファイル", "ホイール右", "ホイール左"];
 
 // G502 HERO from above (layout from the Logitech manual). [button number, shape, label x, y].
 const HERO_SPOTS = [
@@ -2199,9 +2261,9 @@ function heroFigure(count, name) {
   const spots = HERO_SPOTS.filter(([i]) => i < count).map(([i, shape, x, y]) => spotSvg(i, shape, x, y, name)).join("");
   return `<div class="mfig"><svg viewBox="0 0 200 300" role="group" aria-label="G502 HERO のボタンの位置">
     <path class="body" d="M70 16C94 4 128 4 156 18C176 32 182 72 182 122C182 176 176 232 160 268C148 292 92 294 80 278C68 262 64 244 58 228C40 220 20 206 18 184C16 160 20 128 28 110C38 88 44 44 70 16Z"/>
-    <rect class="fixed" x="104" y="84" width="12" height="12" rx="3"><title>ホイールの切り替え（割り当てできません）</title></rect>
+    <rect class="fixed" x="104" y="84" width="12" height="12" rx="3"><title>ホイールの切り替え。割り当てできません</title></rect>
     ${spots}</svg>
-    <p>${figHelp}点線のボタン（ホイールの切り替え）は割り当てできません。</p></div>`;
+    <p>${figHelp}点線のボタンはホイールの切り替えで、割り当てできません。</p></div>`;
 }
 
 // What a button did out of the box -> [role, name]. Mouse bits: left 1, right 2, middle 4,
@@ -2259,9 +2321,9 @@ function g502xFigure(factory, count, name, model) {
   return `<div class="mfig"><svg viewBox="0 0 200 300" role="group" aria-label="${esc(model)} のボタンの位置">
     <path class="body" d="M58 18C80 8 150 8 170 24C182 40 184 90 182 140C180 200 172 250 156 276C140 296 90 296 76 280C66 268 62 250 60 232C40 226 18 214 14 196C10 168 12 130 18 108C24 92 40 84 46 76C48 56 50 30 58 18Z"/>
     <rect class="fixed" x="105" y="22" width="26" height="102" rx="10"><title>ホイールの台</title></rect>
-    <circle class="fixed" cx="118" cy="94" r="6"><title>ホイールの切り替え（割り当てできません）</title></circle>
+    <circle class="fixed" cx="118" cy="94" r="6"><title>ホイールの切り替え。割り当てできません</title></circle>
     ${spots.join("")}</svg>
-    <div><p>${figHelp}説明書の図に合わせて、出荷時の役割から置いています。点線の丸（ホイールの切り替え）は割り当てできません。</p>
+    <div><p>${figHelp}説明書の図に合わせて、出荷時の役割から置いています。点線の丸はホイールの切り替えで、割り当てできません。</p>
     ${rest.length ? `<p class="others">図にないボタン ${rest.map((i) => `<button class="chip spot" data-spot="${i}" title="${esc(name(i))}">${i}</button>`).join("")}</p>` : ""}</div></div>`;
 }
 function g502Figure(factory, count, name, model) {
@@ -2343,23 +2405,23 @@ function renderPcDevice(d) {
   const caps = d.capabilities || [];
   const kb = isKeyboard(d);
   const items = [];
-  if (caps.includes("keymap")) items.push(["キーの割り当て", "キーを別のキーにします。プロファイルごとに変えられます。このキーボードには、キーボード自体に入れます（G HUB と同じ仕組みで、G HUB がキーボードに入れた割り当てより優先）"]);
+  if (caps.includes("keymap")) items.push(["キーの割り当て", "キーを別のキーにします。プロファイルごとに変えられます。このキーボードでは割り当てをキーボード自体に入れ、G HUB がキーボードに入れた割り当てより優先します"]);
   else if (kb) items.push(["キーの割り当て", "キーを別のキーにします。プロファイルごとに変えられます"]);
   if (caps.includes("gkey")) items.push(["G キー", "ショートカット・マクロ・アプリの起動を割り当てます"]);
   if (caps.includes("lighting")) items.push(["ライト", "固定色・呼吸・虹色・波・波紋・消灯。そのプロファイルのあいだ PC が光り方を決めます"]);
   if (caps.includes("brightness")) items.push(["明るさ", "プロファイルごとに変えられます。外すと元の明るさに戻ります"]);
   if (caps.includes("analog_set")) items.push(["作動点・ラピッドトリガー", "全キーまとめてでも、キーごとにでも、プロファイルごとに変えられます。本体には保存せず、外すと本体の設定に戻ります"]);
-  if (caps.includes("disable_keys")) items.push(["キーの無効化", "キーの割り当てで「無効」にしたキーは、キーボード自体でも止めます（管理者として動くゲームにも効きます）。外すと戻ります"]);
+  if (caps.includes("disable_keys")) items.push(["キーの無効化", "キーの割り当てで「無効」にしたキーは、キーボード自体でも止めます。管理者として動くアプリにも効きます。外すと戻ります"]);
   const el = $("#devDetail");
   el.innerHTML = `
-    <div class="meta"><span>${esc(d.name)}</span>${d.unit_id ? `<span>ユニット ${esc(d.unit_id)}</span>` : ""}<span>本体プロファイルなし（PC で設定）</span></div>
+    <div class="meta"><span>${esc(d.name)}</span>${d.unit_id ? `<span>ユニット ${esc(d.unit_id)}</span>` : ""}<span>本体プロファイルなし</span></div>
     ${items.length ? `<h2>プロファイルで設定すること</h2>
     <p class="muted" style="margin-top:0">この機器は設定を本体にしまえないため、Alt Hub が動いているあいだ PC の側で設定します。</p>
     <table class="pcset"><tbody>${items.map(([t, x]) => `<tr><td>${esc(t)}</td><td class="muted">${esc(x)}</td></tr>`).join("")}</tbody></table>
     <button class="btn" id="toProfiles" style="margin-top:12px">プロファイルを開く</button>` : `<p class="muted">この機器で設定できる項目はありません</p>`}
     ${caps.includes("fn_keys") ? `<h2>F キー</h2>
     <div class="field"><label for="fnKeys">Fn を押さずに F1〜F12 を押したとき</label>
-      <select id="fnKeys" style="max-width:360px" disabled><option value="0">F1〜F12（Fn と一緒に押すと音量など）</option><option value="1">音量など（Fn と一緒に押すと F1〜F12）</option></select>
+      <select id="fnKeys" style="max-width:360px" disabled><option value="0">F1〜F12</option><option value="1">音量など</option></select>
       <span class="muted small" id="fnKeysMsg">読み取り中</span></div>
     <p class="muted small" style="margin-top:0">キーボード自体に覚えさせるので、Alt Hub を閉じても、ほかの PC でもこのままです。</p>` : ""}
     ${caps.includes("analog") ? `<h2>作動点とラピッドトリガー</h2>
@@ -2403,7 +2465,7 @@ async function openDevice(key) {
   const d = (S.status.devices || []).find((x) => devId(x) === key);
   if (!d) return;
   if (d.protected) {
-    $("#devDetail").innerHTML = `<div class="notice info"><div><b>この機器は保護中です</b>保護の一覧（設定フォルダーの protect.json）にあるため、読み取りも書き込みもしません。ふだんどおり使えます。</div></div>`;
+    $("#devDetail").innerHTML = `<div class="notice info"><div><b>この機器は保護中です</b>設定フォルダーの protect.json に入っているため、読み取りも書き込みもしません。ふだんどおり使えます。</div></div>`;
     return;
   }
   const caps = d.capabilities || [];
@@ -2427,12 +2489,14 @@ async function openDevice(key) {
 function fkeyOf(b) {
   return b && b.type === "key" && !b.modifiers && b.key >= 0x68 && b.key <= 0x73 ? "F" + (b.key - 0x68 + 13) : null;
 }
-function bindingChoice(b) {
+function bindingChoice(b, macroOk) {
   const opts = [
     ["mouse:1", "左クリック"], ["mouse:2", "右クリック"], ["mouse:4", "ホイールクリック"], ["mouse:8", "戻る"], ["mouse:16", "進む"],
     ...S.specials.map((s) => ["special:" + s.id, s.name]),
     ...(S.media || []).map((m) => ["media:" + m.id, m.name]),
-    ["keys", "キーの組み合わせ"], ["pc", "マクロ・PC の動作"], ["disabled", "無効"],
+    ["keys", "キーの組み合わせ"],
+    ...(macroOk || b.type === "macro" ? [["obmacro", "マウスに保存するマクロ"]] : []),
+    ["pc", "マクロ・PC の動作"], ["disabled", "無効"],
   ];
   const ids = ["", "wheel-left", "wheel-right", "dpi-up", "dpi-down", "dpi-cycle", "dpi-default", "dpi-shift", "profile-up", "profile-down", "profile-cycle", "g-shift", "battery"];
   let cur = "keys";
@@ -2441,6 +2505,7 @@ function bindingChoice(b) {
   else if (b.type === "special") cur = ids[b.code] ? "special:" + ids[b.code] : "";
   else if (b.type === "consumer") { const m = (S.media || []).find((x) => x.usage === b.usage); cur = m ? "media:" + m.id : ""; }
   else if (b.type === "disabled") cur = "disabled";
+  else if (b.type === "macro") cur = "obmacro";
   else if (b.type !== "key") cur = "";
   // A binding the menu cannot express (button combinations, other buttons) is kept as is.
   if (cur && cur !== "keys" && !opts.some(([v]) => v === cur)) cur = "";
@@ -2468,7 +2533,7 @@ function renderDevice() {
     ${D.protected ? `<div class="notice info"><div><b>書き込めません</b>${esc(D.protected)}</div></div>` : ""}
     ${!D.protected && ghub ? `<div class="notice warn"><div><b>G HUB が動いているため書き込めません</b>表示はできます。書き込むには G HUB を終了してください。</div></div>` : ""}
     ${keptBy.length ? `<div class="notice info"><div><b>このプロファイル ${num(P.number)} は PC に保存した中身で上書きされます</b>「${esc(keptBy.join("」「"))}」に切り替えると、保存した中身を書き込みます。ここで変えたときは、そのプロファイルの「いまの中身で保存し直す」を押してください。</div></div>` : ""}
-    <div class="meta"><span>${esc(D.name)}</span><span>ユニット ${esc(D.unit)}</span><span>${D.mode === 1 ? "本体モード" : "PC モード（ソフトウェアが制御中）"}</span></div>
+    <div class="meta"><span>${esc(D.name)}</span><span>ユニット ${esc(D.unit)}</span><span>${D.mode === 1 ? "本体モード" : "PC モード"}</span></div>
     <div class="tabs" role="tablist">${D.profiles.map((p) => `<button role="tab" aria-selected="${p.number === P.number}" data-tab="${num(p.number)}">${num(p.number)}${p.number === D.current ? '<span class="now">使用中</span>' : ""}</button>`).join("")}</div>
     ${P.error ? `<div class="notice warn"><div><b>このプロファイルは読み取れません</b>${esc(P.error)}</div></div>` : `
     ${isKeyboard ? "" : `<h2>DPI</h2>
@@ -2480,23 +2545,25 @@ function renderDevice() {
     <p class="muted small" style="margin:0">空欄の段階は使いません。レポートレート ${num(P.reportRateMs)} ms</p>`}
     ${!isKeyboard && D.hasLights && Array.isArray(P.leds) ? ledBlock(P.leds, isHero, blocked) : ""}
     <div class="headrow"><h2>${isKeyboard ? "G キー" : "ボタン"}</h2>${isKeyboard ? "" : `<button class="btn" id="findBtn" ${findable ? "" : `disabled title="${D.mode === 1 ? "使用中のプロファイルを読み取れないため使えません" : "PC モードでは、届くクリックが本体プロファイルどおりとは限らないため使えません"}"`}>押したボタンを選ぶ</button>`}</div>
-    ${devState.finding ? `<div class="findpad" id="findPad" tabindex="0"><span class="lamp ok"></span><span style="flex:1">この枠の中で、設定したいマウスのボタンを押してください。その行が光ります。キーやホイールの傾きを割り当てたボタンも見つかります。DPI の切り替えなど PC に届かないボタンは見つからないので、図か一覧から選んでください（機器には何も送りません）</span><button class="btn" id="findStop">やめる</button></div>` : ""}
+    ${devState.finding ? `<div class="findpad" id="findPad" tabindex="0"><span class="lamp ok"></span><span style="flex:1">この枠の中で、設定したいマウスのボタンを押してください。その行が光ります。キーやホイールの傾きを割り当てたボタンも見つかります。DPI の切り替えなど PC に届かないボタンは見つからないので、図か一覧から選んでください。この操作では、機器に何も送りません</span><button class="btn" id="findStop">やめる</button></div>` : ""}
     ${isKeyboard ? "" : isHero ? heroFigure(P.buttons.length, btnName) : factory.length && /G502/i.test(D.name) ? g502Figure(factory, P.buttons.length, btnName, D.name) : factory.length ? genericFigure(factory, P.buttons.length, btnName) : ""}
-    <p class="muted small" style="margin:0 0 8px;max-width:680px">割り当てを選んで「マウスに保存」を押すと、マウス本体のプロファイル ${num(P.number)} に保存します。保存したものは、このアプリを閉じても、ほかの PC でもそのまま使えます。「送る内容を確認」は何も保存・送信せず、押したときに何が起きるかだけを表示します。${isKeyboard ? "" : "<br>マクロを使うには「マクロ・PC の動作」を選びます。ボタンに使っていない F13〜F24 を割り当て、プロファイルのキーの割り当てでマクロを付けます（Alt Hub が動いているときに働きます）。"}</p>
+    <p class="muted small" style="margin:0 0 8px;max-width:680px">割り当てを選んで「マウスに保存」を押すと、マウス本体のプロファイル ${num(P.number)} に保存します。保存したものは、このアプリを閉じても、ほかの PC でもそのまま使えます。「送る内容を確認」は何も保存・送信せず、押したときに何が起きるかだけを表示します。${isKeyboard ? "" : "<br>マクロを使うには「マクロ・PC の動作」を選びます。ボタンに使っていない F13〜F24 を割り当て、プロファイルのキーの割り当てでマクロを付けます。Alt Hub が動いているときに働きます。"}</p>
     <table class="binds"><colgroup><col class="c-n"><col class="c-b"><col></colgroup>
       <thead><tr><th class="num">#</th><th>ボタン</th><th>割り当て</th></tr></thead>
-      <tbody>${P.buttons.map((b, i) => { const c = bindingChoice(b.binding); return `
+      <tbody>${P.buttons.map((b, i) => { const c = bindingChoice(b.binding, D.macroOk); const ob = obRec(i, b); if (ob.steps) c.cur = "obmacro"; return `
         <tr data-row="${i}">
           <td class="num">${i}</td>
           <td>${esc(btnName(i))}</td>
           <td><div class="row">
-            <select data-bsel="${i}" aria-label="${esc(btnName(i))} の割り当て" ${blocked ? "disabled" : ""}>${c.cur === "" ? `<option value="" selected>${esc(b.label)}（そのまま）</option>` : ""}${c.opts.map(([v, l]) => `<option value="${esc(v)}" ${v === c.cur ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>
+            <select data-bsel="${i}" aria-label="${esc(btnName(i))} の割り当て" ${blocked ? "disabled" : ""}>${c.cur === "" ? `<option value="" selected>そのまま：${esc(b.label)}</option>` : ""}${c.opts.map(([v, l]) => `<option value="${esc(v)}" ${v === c.cur ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>
             <input type="text" data-bkeys="${i}" placeholder="Ctrl+W" style="width:128px;${c.cur === "keys" ? "" : "display:none"}" value="${c.cur === "keys" && b.binding.type === "key" ? esc(b.label) : ""}" aria-label="${esc(btnName(i))} のキー" ${blocked ? "disabled" : ""}>
-            ${c.cur === "pc" ? `<span class="muted small">${fkeyOf(b.binding)} として PC に届きます</span><button class="btn" data-bgo="${fkeyOf(b.binding)}">プロファイルで動作を付ける</button>` : `<span class="muted small" data-bpchint="${i}" style="display:none">「マウスに保存」を押すと（確認でもう一度）、空いている F13〜F24 をこのボタンに保存し、「プロファイルで動作を付ける」が出ます</span>`}
+            <button class="btn" data-bpress="${i}" style="${c.cur === "keys" ? "" : "display:none"}" ${blocked ? "disabled" : ""}>押して入力</button>
+            <span data-bob="${i}" class="row obrow" style="gap:8px;${c.cur === "obmacro" ? "" : "display:none"}"><button class="btn" data-bmrec="${i}" ${blocked || !D.macroOk ? "disabled" : ""}>${recording && recording.sumKey === "ob|" + i ? "記録を止める" : ob.steps ? "記録し直す" : "記録"}</button><button class="btn" data-bmedit="${i}" ${blocked || !D.macroOk || !(ob.steps || b.macroSteps) ? "disabled" : ""}>${editingMacro === "ob|" + i ? "編集を閉じる" : "編集"}</button><span class="small muted" data-msum="ob|${i}">${esc(ob.text)}</span></span>
+            ${c.cur === "pc" ? `<span class="muted small">${fkeyOf(b.binding)} として PC に届きます</span><button class="btn" data-bgo="${fkeyOf(b.binding)}">プロファイルで動作を付ける</button>` : `<span class="muted small" data-bpchint="${i}" style="display:none">「マウスに保存」を 2 回押すと、空いている F13〜F24 をこのボタンに保存し、「プロファイルで動作を付ける」が出ます</span>`}
             <button class="btn" data-btest="${i}">送る内容を確認</button>
             <button class="btn" data-bwrite="${i}" ${blocked ? "disabled" : ""}>マウスに保存</button>
           </div></td>
-        </tr>`; }).join("")}</tbody>
+        </tr>${editingMacro === "ob|" + i && ob.steps ? `<tr><td colspan="3">${macroEditor("ob|" + i, { steps: ob.steps }, true)}</td></tr>` : ""}`; }).join("")}</tbody>
     </table>`}
     <div id="devMsg" style="margin-top:12px">${devState.msg ? `<span class="okmsg">${esc(devState.msg)}</span>` : ""}${devState.err ? `<span class="err">${esc(devState.err)}</span>` : ""}</div>
     ${isKeyboard || P.error ? "" : `<h2>別のマウスから移す</h2>
@@ -2505,7 +2572,7 @@ function renderDevice() {
       <label>元<select id="mgSrc"><option value="">読み込み中</option></select></label>
       <label>元のプロファイル<input type="number" id="mgProf" min="1" max="16" value="1"></label>
       <div class="opts">
-        <label class="row" style="font-size:13px;color:var(--ink)"><input type="checkbox" id="mgBasic"> 基本の 5 個（左・右・ホイール・戻る・進む）だけ</label>
+        <label class="row" style="font-size:13px;color:var(--ink)"><input type="checkbox" id="mgBasic"> 左・右・ホイール・戻る・進むの 5 個だけ</label>
         <label class="row" style="font-size:13px;color:var(--ink)"><input type="checkbox" id="mgDpi" checked> DPI も移す</label>
         <button class="btn" id="mgPreview">プレビュー</button>
         <button class="btn" id="mgApply" disabled>移す</button>
@@ -2517,13 +2584,46 @@ function renderDevice() {
     <p class="muted" style="margin-top:0">書き込みのたびに、書き込む前の中身を保存しています。戻すと、その時点のボタンと DPI になります。</p>
     <div id="backups"><span class="spinner"></span></div>`;
   // Presses come with the active profile's bindings, so another tab ends find mode.
-  el.querySelectorAll("[data-tab]").forEach((t) => t.addEventListener("click", () => { devState.tab = +t.dataset.tab; devState.msg = devState.err = ""; devState.finding = false; renderDevice(); }));
+  el.querySelectorAll("[data-tab]").forEach((t) => t.addEventListener("click", () => { endRecording(); if (String(editingMacro).startsWith("ob|")) editingMacro = null; devState.tab = +t.dataset.tab; devState.msg = devState.err = ""; devState.finding = false; renderDevice(); }));
   el.querySelectorAll("[data-bsel]").forEach((s) => s.addEventListener("change", () => {
     el.querySelector(`[data-bkeys="${s.dataset.bsel}"]`).style.display = s.value === "keys" ? "" : "none";
+    el.querySelector(`[data-bpress="${s.dataset.bsel}"]`).style.display = s.value === "keys" ? "" : "none";
+    el.querySelector(`[data-bob="${s.dataset.bsel}"]`).style.display = s.value === "obmacro" ? "" : "none";
     const hint = el.querySelector(`[data-bpchint="${s.dataset.bsel}"]`);
     if (hint) hint.style.display = s.value === "pc" ? "" : "none";
   }));
   el.querySelectorAll("[data-bwrite]").forEach((b) => b.addEventListener("click", () => writeButton(+b.dataset.bwrite, b)));
+  el.querySelectorAll("[data-bpress]").forEach((b) => b.addEventListener("click", () => startComboPick(b, el.querySelector(`[data-bkeys="${b.dataset.bpress}"]`), null, true)));
+  // Editing a mouse macro: a saved one is copied into a new (unsaved) one first.
+  el.querySelectorAll("[data-bmedit]").forEach((b) => b.addEventListener("click", () => {
+    endRecording();
+    const i = +b.dataset.bmedit, key = `${devState.target}|${devState.tab}|${i}`;
+    if (editingMacro === "ob|" + i) { editingMacro = null; return renderDevice(); }
+    if (!devState.obSteps[key]) {
+      const P = (devState.data.profiles || []).find((p) => p.number === devState.tab);
+      devState.obSteps[key] = { steps: structuredClone((P.buttons[i] || {}).macroSteps || []) };
+    }
+    editingMacro = "ob|" + i;
+    renderDevice();
+  }));
+  const obBox = el.querySelector(".medit");
+  if (obBox) {
+    const i = +obBox.dataset.mkey.split("|")[1];
+    const m = devState.obSteps[`${devState.target}|${devState.tab}|${i}`];
+    if (m) wireMacroSteps(obBox, () => m, renderDevice, renderDevice);
+  }
+  // A macro for the mouse itself: recorded here, written with "マウスに保存".
+  el.querySelectorAll("[data-bmrec]").forEach((b) => b.addEventListener("click", () => {
+    if (recording) { endRecording(); return renderDevice(); }
+    const i = +b.dataset.bmrec, key = `${devState.target}|${devState.tab}|${i}`;
+    recording = { device: true, sumKey: "ob|" + i, steps: [], last: null, done: (_, steps) => { devState.obSteps[key] = { steps }; } };
+    b.textContent = "記録を止める";
+    b.blur();
+    const sum = el.querySelector(`[data-msum="ob|${i}"]`);
+    if (sum) sum.textContent = "記録中です。キーを押してください。止めるときは、このボタンを押します";
+    window.addEventListener("keydown", macroKey, true);
+    window.addEventListener("keyup", macroKey, true);
+  }));
   // Open the key assignments with this key filled in (a macro by default).
   el.querySelectorAll("[data-bgo]").forEach((b) => b.addEventListener("click", () => {
     rmForm = { ...rmForm, from: b.dataset.bgo, kind: "macro" };
@@ -2552,12 +2652,12 @@ function renderDevice() {
     const msgEl = $("#devMsg");
     const shown = (text) => {
       if (!msgEl.isConnected) return;
-      msgEl.innerHTML = `<span class="muted">${esc(btnName(i))} を押したときに送る内容（いまは送りません）：${esc(text)}</span>`;
+      msgEl.innerHTML = `<span class="muted">${esc(btnName(i))} を押したときに送る内容：${esc(text)}</span>`;
     };
-    if (!c) shown("いまの割り当てのまま（変更なし）");
-    else if (c.pc) shown(`${c.value} を送ります。Alt Hub が動いていれば、プロファイルのキーの割り当てで ${c.value} に付けた動作（マクロなど）になります`);
+    if (!c) shown("いまの割り当てから変わりません");
+    else if (c.pc) shown(`${c.value} を送ります。Alt Hub が動いていれば、プロファイルのキーの割り当てで ${c.value} に付けたマクロなどの動作になります`);
     else if (c.kind === "keys") inputSteps("keys", c.value).then(shown);
-    else shown(`${sel.options[sel.selectedIndex].text}（ボタンを押したときにマウス・機器がそのまま行う）`);
+    else shown(`${sel.options[sel.selectedIndex].text}。ボタンを押すと、マウスがこの動作をします`);
   }));
   $("#dpiWrite")?.addEventListener("click", (e) => writeDpi(e.currentTarget));
   el.querySelectorAll("[data-lkind]").forEach((s) => s.addEventListener("change", ledFields));
@@ -2620,7 +2720,7 @@ function wireFind(P, btnName) {
     }
     const first = document.querySelector(`tr[data-row="${rows[0]}"]`);
     first?.scrollIntoView({ block: "center", behavior: "smooth" });
-    msg.innerHTML = `<span class="okmsg">「${esc(what)}」は ${rows.map((i) => esc(btnName(i))).join("、")}${rows.length > 1 ? "（同じ割り当てのボタンが複数あります）" : ""}。光っている行で割り当てを選べます</span>`;
+    msg.innerHTML = `<span class="okmsg">「${esc(what)}」は ${rows.map((i) => esc(btnName(i))).join("、")}${rows.length > 1 ? "。同じ割り当てのボタンが複数あります" : ""}。光っている行で割り当てを選べます</span>`;
   };
   // MouseEvent.button: 0 left, 1 middle, 2 right, 3 back, 4 forward. Binding bits: left 1,
   // right 2, middle 4, back 8, forward 16.
@@ -2645,7 +2745,7 @@ function wireFind(P, btnName) {
     const mods = (e.ctrlKey ? 1 : 0) | (e.shiftKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0);
     if (CONSUMER[e.code]) return report({ type: "consumer", usage: CONSUMER[e.code] }, e.code);
     const key = HID_KEY[e.code];
-    if (!key) { $("#devMsg").innerHTML = `<span class="muted">このキー（${esc(e.code)}）は探せません</span>`; return; }
+    if (!key) { $("#devMsg").innerHTML = `<span class="muted">${esc(e.code)} は探せません</span>`; return; }
     const label = [mods & 1 && "Ctrl", mods & 2 && "Shift", mods & 4 && "Alt", mods & 8 && "Win", e.code.replace(/^(Key|Digit)/, "")].filter(Boolean).join("+");
     report({ type: "key", modifiers: mods, key }, label);
   };
@@ -2673,7 +2773,7 @@ async function wireMigrate(D, P, btnName, blocked) {
   const date = (ms) => new Date(ms).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
   sel.innerHTML = `<option value="">選ぶ</option>` +
     (others.length ? `<optgroup label="つないでいるマウス">${others.map((d) => `<option value="dev:${esc(d.unit_id || d.key)}">${esc(d.name)}</option>`).join("")}</optgroup>` : "") +
-    (backups.length ? `<optgroup label="バックアップ">${backups.map((b) => `<option value="bak:${esc(b.file)}">${esc(b.name)}（${esc(date(b.ms))}）</option>`).join("")}</optgroup>` : "");
+    (backups.length ? `<optgroup label="バックアップ">${backups.map((b) => `<option value="bak:${esc(b.file)}">${esc(b.name)}・${esc(date(b.ms))}</option>`).join("")}</optgroup>` : "");
   const args = () => {
     const v = sel.value;
     const a = { target: devState.target, targetProfile: P.number, sourceProfile: +$("#mgProf").value || 1, basic: $("#mgBasic").checked, dpi: $("#mgDpi").checked };
@@ -2690,7 +2790,7 @@ async function wireMigrate(D, P, btnName, blocked) {
   const stale = units.filter((u) => !connected.has(u) && u !== D.unit && mouseLike(u));
   const mv = $("#mgMove");
   if (stale.length && D.unit) {
-    mv.innerHTML = `<div class="row"><span class="muted">プロファイルの設定（アプリごとの本体プロファイル番号）も移す。前の機器からは外れます：</span><select id="mvOld">${stale.map((u) => `<option value="${esc(u)}">${esc(u)}（いまはつながっていない機器）</option>`).join("")}</select><button class="btn" id="mvGo">このマウスへ移す</button></div>`;
+    mv.innerHTML = `<div class="row"><span class="muted">アプリごとに選んだ本体プロファイルの番号も移す。前の機器からは外れます：</span><select id="mvOld">${stale.map((u) => `<option value="${esc(u)}">${esc(u)}・いまはつながっていない機器</option>`).join("")}</select><button class="btn" id="mvGo">このマウスへ移す</button></div>`;
     $("#mvGo").addEventListener("click", async (e) => {
       if (!confirmInline(e.currentTarget, "もう一度押すと移す")) return;
       try {
@@ -2720,7 +2820,7 @@ async function wireMigrate(D, P, btnName, blocked) {
       const shown = r.rows.filter((x) => !x.shift || x.skipped || x.changed);
       const dpiRow = r.dpi_after ? `<tr><td class="num">—</td><td>DPI</td><td>${esc(r.dpi_before)}</td><td>${r.dpi_before === r.dpi_after ? `<span class="muted">同じ</span>` : esc(r.dpi_after)}</td></tr>` : "";
       out.innerHTML = `<table class="binds"><thead><tr><th class="num">#</th><th>ボタン</th><th>いま</th><th>移したあと</th></tr></thead><tbody>${shown
-        .map((x) => `<tr><td class="num">${x.button}</td><td>${esc(btnName(x.button))}${x.shift ? "（G シフト中）" : ""}</td><td>${esc(x.before)}</td><td>${x.skipped ? `<span class="muted">そのまま（${esc(x.skipped)}）</span>` : !x.changed ? `<span class="muted">同じ</span>` : esc(x.after)}</td></tr>`)
+        .map((x) => `<tr><td class="num">${x.button}</td><td>${esc(btnName(x.button))}${x.shift ? "・G シフト中" : ""}</td><td>${esc(x.before)}</td><td>${x.skipped ? `<span class="muted">そのまま：${esc(x.skipped)}</span>` : !x.changed ? `<span class="muted">同じ</span>` : esc(x.after)}</td></tr>`)
         .join("")}${dpiRow}</tbody></table><p class="muted">${r.changes ? `変わる割り当て ${num(changed.length)} 個${r.dpi_after && r.dpi_before !== r.dpi_after ? "と DPI" : ""}。移す前の中身はバックアップに残ります。` : "変わるところはありません。"}</p>${r.blocked ? `<p class="err">${esc(r.blocked)}</p>` : ""}`;
       previewed = { ...a, sourceHash: r.source_hash, targetHash: r.target_hash };
       apply.disabled = !!blocked || !!r.blocked || !r.changes;
@@ -2735,7 +2835,7 @@ async function wireMigrate(D, P, btnName, blocked) {
 }
 
 // ---- mouse lighting, stored in the onboard profile (works without this tool running) ----
-const LED_KIND = [["off", "消灯"], ["fixed", "固定色"], ["breathing", "呼吸（明滅）"], ["cycle", "虹色に変化"]];
+const LED_KIND = [["off", "消灯"], ["fixed", "固定色"], ["breathing", "呼吸"], ["cycle", "虹色に変化"]];
 const hex6 = (c) => "#" + (c || [0, 0, 0]).map((x) => x.toString(16).padStart(2, "0")).join("");
 function ledBlock(leds, isHero, blocked) {
   const name = (i) => (isHero ? ["ロゴ", "DPI 表示"][i] : `ライト ${i + 1}`);
@@ -2746,12 +2846,12 @@ function ledBlock(leds, isHero, blocked) {
       return `<div class="led" data-led="${i}">
         <span class="ledname">${esc(name(i))}</span>
         <select data-lkind="${i}" aria-label="${esc(name(i))} の光り方" ${blocked ? "disabled" : ""}>
-          ${other ? `<option value="" selected>そのまま（このツールで編集できない光り方）</option>` : ""}
+          ${other ? `<option value="" selected>いまの光り方のまま</option>` : ""}
           ${LED_KIND.map(([v, t]) => `<option value="${v}" ${l.type === v ? "selected" : ""}>${t}</option>`).join("")}
         </select>
         <input type="color" data-lcolor="${i}" value="${hex6(l.color || [255, 255, 255])}" aria-label="${esc(name(i))} の色" ${blocked ? "disabled" : ""}>
         <label class="small">周期<input type="number" data-lperiod="${i}" min="500" max="20000" step="100" value="${num(l.period || 4000)}" ${blocked ? "disabled" : ""}> ms</label>
-        <label class="small">明るさ<input type="number" data-lint="${i}" min="0" max="100" value="${num(l.intensity ?? 0)}" title="0 は機器の既定" ${blocked ? "disabled" : ""}> %（0 は既定）</label>
+        <label class="small">明るさ<input type="number" data-lint="${i}" min="0" max="100" value="${num(l.intensity ?? 0)}" title="0 は機器の既定" ${blocked ? "disabled" : ""}> %</label>
         <button class="btn" data-lwrite="${i}" ${blocked ? "disabled" : ""}>マウスに保存</button>
       </div>`; }).join("")}</div>`;
 }
@@ -2772,7 +2872,7 @@ async function writeLed(i, btn) {
   const period = Math.round(Number(row.querySelector("[data-lperiod]").value));
   const intensity = Math.round(Number(row.querySelector("[data-lint]").value));
   if ((type === "breathing" || type === "cycle") && !(period >= 500 && period <= 20000)) { devState.err = "周期は 500〜20000 ms にしてください"; devState.msg = ""; return renderDevice(); }
-  if ((type === "breathing" || type === "cycle") && !(intensity >= 0 && intensity <= 100)) { devState.err = "明るさは 0〜100 % にしてください（0 は既定）"; devState.msg = ""; return renderDevice(); }
+  if ((type === "breathing" || type === "cycle") && !(intensity >= 0 && intensity <= 100)) { devState.err = "明るさは 0〜100 % にしてください。0 にすると機器の既定になります"; devState.msg = ""; return renderDevice(); }
   const led = type === "off" ? { type } : type === "fixed" ? { type, color } : type === "breathing" ? { type, color, period, intensity } : { type, period, intensity };
   if (!confirmInline(btn, "もう一度押すと保存")) return;
   await devWrite("setLed", { key: devState.target, profile: devState.tab, block: i, led }, "ライトを書き込み、読み戻して一致を確認しました");
@@ -2798,9 +2898,27 @@ function choiceFor(i) {
   return mouse ? { kind: "spec", value: mouse } : null;
 }
 
+// What the mouse-macro row shows: a new recording (not saved yet) or the mouse's own macro.
+function obRec(i, b) {
+  devState.obSteps = devState.obSteps || {};
+  const m = devState.obSteps[`${devState.target}|${devState.tab}|${i}`];
+  if (m) return { steps: m.steps, text: "未保存。" + macroSummary(m.steps) + "：" + macroSteps(m.steps) };
+  if (b.binding.type === "macro") return { steps: null, text: "マウスに保存済み：" + (b.macro || "読めませんでした") };
+  return { steps: null, text: "記録を押してから、キーやクリックを操作してください。間の時間も記録します。マウス自身が送るので、管理者として動くアプリにも届き、Alt Hub を閉じても動きます" };
+}
+
 async function writeButton(i, btn) {
+  if ($(`[data-bsel="${i}"]`).value === "obmacro") {
+    endRecording();
+    const steps = ((devState.obSteps || {})[`${devState.target}|${devState.tab}|${i}`] || {}).steps;
+    if (!steps || !steps.length) { devState.err = "先にマクロを記録するか、「編集」で操作を足してください"; devState.msg = ""; return renderDevice(); }
+    if (!confirmInline(btn, "もう一度押すと保存")) return;
+    await devWrite("setButtonMacro", { key: devState.target, profile: devState.tab, button: i, steps }, `ボタン ${i} にマクロを保存しました。マウスの空いている場所に書き、読み戻して一致を確かめました`);
+    if (!devState.err) { delete devState.obSteps[`${devState.target}|${devState.tab}|${i}`]; if (editingMacro === "ob|" + i) editingMacro = null; }
+    return renderDevice();
+  }
   const c = choiceFor(i);
-  if (!c || !c.value) { devState.err = "割り当てを選び、キーの組み合わせなら入力してください（例：Ctrl+W）"; devState.msg = ""; return renderDevice(); }
+  if (!c || !c.value) { devState.err = "割り当てを選んでください。キーの組み合わせのときは、Ctrl+W のように入れてください"; devState.msg = ""; return renderDevice(); }
   if (!confirmInline(btn, "もう一度押すと保存")) return;
   await devWrite("setButton", { key: devState.target, profile: devState.tab, button: i, kind: c.kind, value: c.value },
     c.pc ? `ボタン ${i} を ${c.value} にして保存しました。次に「プロファイルで動作を付ける」で、${c.value} にマクロなどを付けてください` : `ボタン ${i} を保存し、読み戻して一致を確認しました`);
@@ -2851,7 +2969,7 @@ function renderMetrics() {
   const l = st.latency || {};
   const m = (n, unit, label) => `<div class="metric"><div class="n">${esc(n)}<small>${esc(unit)}</small></div><div class="l">${esc(label)}</div></div>`;
   $("#metrics").innerHTML =
-    m(l.p95_ms != null ? Number(l.p95_ms).toFixed(2) : "—", "ms", "前面の変化から判定まで（95%）") +
+    m(l.p95_ms != null ? Number(l.p95_ms).toFixed(2) : "—", "ms", "前面が変わってから判定するまで。95% の回がこれ以内") +
     m(num(l.samples ?? 0), "回", "測った回数") +
     m(num(st.generation ?? 0), "回", "プロファイルの切り替え") +
     m(S.alive ? "動作中" : "停止", "", "常駐");
@@ -2939,7 +3057,7 @@ function ktKey(e) {
     // Holding Esc for a second stops the test (a way out without the mouse).
     if (c === "Escape" && t0 != null && now - t0 >= 1000) { ktSet(false); $("#ktStart").focus(); return; }
     kt.lastUp.set(c, now);
-    if (t0 != null) kt.log.push({ t: new Date().toLocaleTimeString("ja-JP"), kind: "押下", body: `${KEY_LABEL(c)}：${(now - t0).toFixed(0)} ms 押していた（同時 ${kt.down.size + 1} キー）` });
+    if (t0 != null) kt.log.push({ t: new Date().toLocaleTimeString("ja-JP"), kind: "押下", body: `${KEY_LABEL(c)}：${(now - t0).toFixed(0)} ms 押していた。同時に ${kt.down.size + 1} キー` });
   }
   if (kt.log.length > 200) kt.log.splice(0, 100);
   ktRender();
@@ -2978,8 +3096,8 @@ function traceEvents(text, now) {
     let kind = "その他", body = msg, err = false;
     const g = msg.match(/^gen \d+ \[(.+?)\] (.+?) → (.+?)（(.+)）$/);
     const same = msg.match(/^same \[(.+?)\] (.+?) → (.+?)（(.+)）$/);
-    if (g) { kind = "判定"; body = `${g[1]}：${appName(g[2])} → ${g[3]}（${g[4]}）`; }
-    else if (same) { kind = "判定"; body = `${appName(same[2])}：${same[3]} のまま（${same[4]}）`; }
+    if (g) { kind = "判定"; body = `${g[1]}：${appName(g[2])} → ${g[3]}。${g[4]}`; }
+    else if (same) { kind = "判定"; body = `${appName(same[2])}：${same[3]} のまま。${same[4]}`; }
     else if (/失敗|できません|戻せません|切れました|rejected|failed/.test(msg)) { kind = "問題"; err = true; }
     else if (/本体プロファイル|G キー/.test(msg)) kind = "機器";
     else if (/^pinned|^pin cleared|^pin ignored/.test(msg)) kind = "固定";

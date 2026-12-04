@@ -58,7 +58,7 @@ fn pick_gkey(key: &str) -> anyhow::Result<Option<u32>> {
     // Given back; if that fails, the resident does it when its pause ends.
     let back = o.ch.write_call(o.devidx, GKEY, 2, &[0]).map_err(e);
     let got = r?;
-    back.map_err(|e| anyhow::anyhow!("G キーをキーボードに戻せませんでした（{:#}）。USB を挿し直すと戻ります", e))?;
+    back.map_err(|e| anyhow::anyhow!("G キーをキーボードに戻せませんでした。USB を挿し直すと戻ります。理由：{:#}", e))?;
     Ok(got)
 }
 
@@ -359,6 +359,42 @@ fn handle(cmd: &str, a: &Value) -> anyhow::Result<Value> {
             onboard_write(&key, profile, Some(button), |sector| ob::patch_button(sector, button, false, &b))?;
             onboard_read(&key)
         }
+        "setButtonMacro" => {
+            // A macro the mouse plays itself: written to a free sector of its memory, then the
+            // button points at it (the profile sector backed up and read back as usual).
+            let key = s(a, "key")?;
+            let profile = n(a, "profile")? as usize;
+            let button = n(a, "button")? as usize;
+            let steps: Vec<config::MacroStep> = serde_json::from_value(a["steps"].clone())?;
+            if steps.is_empty() {
+                anyhow::bail!("先にマクロを記録してください");
+            }
+            let ops = alt_hub::win::remap::onboard_macro_ops(&steps, ui_layout()).map_err(|m| anyhow::anyhow!(m))?;
+            let body = ob::encode_macro(&ops);
+            let sector = {
+                let o = dev::open(&key)?;
+                check_writable(&o)?;
+                let _lock = dev::lock_device(&o)?;
+                let inf = dev::info(&o)?;
+                if let Some(why) = dev::write_blocker(&o, &inf) {
+                    anyhow::bail!(why);
+                }
+                if inf.macro_format != 1 {
+                    anyhow::bail!("この機器のマクロの形式 {} には書き込めません", inf.macro_format);
+                }
+                let image = ob::macro_sector_image(&body, inf.sector_size as usize)
+                    .ok_or_else(|| anyhow::anyhow!("マクロが長すぎます。{1} バイトまでで、いまは {0} バイトです", body.len(), inf.sector_size))?;
+                let Some(sector) = dev::free_macro_sector(&o, &inf)? else {
+                    anyhow::bail!("マウスのマクロの置き場所に空きがありません");
+                };
+                dev::save_dump(&dev::dump(&o)?)?;
+                dev::write_macro_sector(&o, sector, &image)?;
+                sector
+            };
+            let b = Binding::Macro { page: sector as u8, offset: 0 };
+            onboard_write(&key, profile, Some(button), |s| ob::patch_button(s, button, false, &b))?;
+            onboard_read(&key)
+        }
         "setDpi" => {
             let key = s(a, "key")?;
             let profile = n(a, "profile")? as usize;
@@ -467,7 +503,7 @@ fn handle(cmd: &str, a: &Value) -> anyhow::Result<Value> {
                 let index = wkm::index_of(&list, wkm::is_jis(&o)?, &models, &cfg.keyboard_keys);
                 let (file, reply) = if phase == "start" {
                     let Some(f) = km::check_file(&index) else {
-                        anyhow::bail!("このキーボードでは、確かめに使うキーの番号が分かりません（対応していない機種です）");
+                        anyhow::bail!("このキーボードは対応していない機種のため、確かめに使うキーの番号が分かりません");
                     };
                     (f, json!({ "keys": km::CHECK_KEYS }))
                 } else {
@@ -711,6 +747,20 @@ fn handle(cmd: &str, a: &Value) -> anyhow::Result<Value> {
             }
             Ok(json!({ "message": text.trim() }))
         }
+        "adminApps" => Ok(json!({ "apps": alt_hub::win::autostart::admin_dir()
+            .ok()
+            .and_then(|d| std::fs::read_to_string(d.join(alt_hub::win::autostart::ALLOWED_APPS)).ok())
+            .and_then(|t| serde_json::from_str::<Vec<String>>(&t).ok())
+            .unwrap_or_default() })),
+        "setAdminApps" => {
+            // Written by `ahub admin-apply apps` behind the administrator prompt.
+            let _one = STARTUP_CHANGE.lock().unwrap_or_else(|e| e.into_inner());
+            let apps: Vec<String> = serde_json::from_value(a["apps"].clone())?;
+            let apps = alt_hub::win::autostart::check_allowed_apps(&apps)?;
+            let ahub = std::env::current_exe()?.with_file_name("ahub.exe");
+            alt_hub::win::autostart::run_elevated(&ahub, &format!("admin-apply apps \"{}\"", apps.join("|")))?;
+            Ok(json!({ "apps": apps }))
+        }
         "setStartup" => {
             // Start the resident at sign-in or not. Off also ends administrator mode (that is a
             // sign-in task); the resident keeps running now either way.
@@ -743,7 +793,7 @@ fn handle(cmd: &str, a: &Value) -> anyhow::Result<Value> {
         "testCombo" => {
             // A key held as another key or combination (key assignments): the resident's parser.
             let k = s(a, "keys")?;
-            keys::remap_combo(&k).ok_or_else(|| anyhow::anyhow!("「{}」は送れません（キーの名前の誤りか、同じキーが 2 回あります）", k))?;
+            keys::remap_combo(&k).ok_or_else(|| anyhow::anyhow!("「{}」は送れません。キーの名前が誤っているか、同じキーが 2 回あります", k))?;
             Ok(json!({ "ok": true }))
         }
         _ => anyhow::bail!("不明な操作：{}", cmd),
@@ -821,7 +871,7 @@ fn check_writable(o: &dev::Opened) -> anyhow::Result<()> {
     o.authorize()?;
     let writers = ghub::report().writers();
     if !writers.is_empty() && std::env::var("AHUB_ALLOW_WITH_GHUB").as_deref() != Ok("1") {
-        anyhow::bail!("G HUB（{}）が動いているため書き込みません。G HUB を終了してから試してください", dedup(writers).join("、"));
+        anyhow::bail!("G HUB が動いているため書き込みません。G HUB を終了してから試してください。動いているもの：{}", dedup(writers).join("、"));
     }
     Ok(())
 }
@@ -849,7 +899,11 @@ fn onboard_read(key: &str) -> anyhow::Result<Value> {
                 "reportRateMs": p.report_rate_ms,
                 "defaultDpi": p.default_dpi_index,
                 "dpi": p.dpi.iter().copied().filter(|d| *d != 0 && *d != 0xFFFF).collect::<Vec<_>>(),
-                "buttons": p.buttons.iter().take(inf.button_count as usize).map(|b| json!({ "label": b.describe(), "binding": b })).collect::<Vec<_>>(),
+                "buttons": p.buttons.iter().take(inf.button_count as usize).map(|b| {
+                    let ops = macro_ops(&o, &inf, b);
+                    json!({ "label": b.describe(), "binding": b, "macro": ops.as_ref().map(|o| macro_text(o)),
+                        "macroSteps": ops.map(|o| alt_hub::win::remap::onboard_macro_steps(&o, ui_layout())) })
+                }).collect::<Vec<_>>(),
                 "leds": ob::leds(&data),
             })),
             Err(m) => profiles.push(json!({ "number": i + 1, "sector": e.sector, "error": m })),
@@ -867,8 +921,36 @@ fn onboard_read(key: &str) -> anyhow::Result<Value> {
         "hasLights": o.probe.features.iter().any(|f| f.id == "0x8070" || f.id == "0x8071"),
         // What each button did out of the box (names the buttons on any model).
         "factory": dev::factory_bindings(&o, &inf).ok(),
+        // Macros the mouse plays itself can be written (macro format 1, writable profiles).
+        "macroOk": inf.macro_format == 1 && dev::write_blocker(&o, &inf).is_none() && o.probe.device_type.as_deref() != Some("キーボード"),
         "profiles": profiles,
     }))
+}
+
+/// The layout of the settings window (its keys and macros follow it).
+fn ui_layout() -> windows::Win32::UI::Input::KeyboardAndMouse::HKL {
+    unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayout(UI_THREAD.load(std::sync::atomic::Ordering::Relaxed)) }
+}
+
+/// A button's onboard macro (None for other bindings or unreadable ones).
+fn macro_ops(o: &dev::Opened, inf: &dev::Info, b: &Binding) -> Option<Vec<ob::MacroOp>> {
+    let Binding::Macro { page, offset } = b else { return None };
+    let data = dev::read_sector(o, *page as u16, inf.sector_size).ok()?;
+    ob::decode_macro(data.get(*offset as usize..)?)
+}
+
+/// What an onboard macro does, as text.
+fn macro_text(ops: &[ob::MacroOp]) -> String {
+    let parts: Vec<String> = ops
+        .iter()
+        .map(|op| match op {
+            ob::MacroOp::Delay(ms) => format!("{} ms", ms),
+            ob::MacroOp::Key { down, modifiers, key } => format!("{} を{}", keys::describe(*modifiers, *key), if *down { "押す" } else { "離す" }),
+            ob::MacroOp::Mouse { down, mask } => format!("マウス {} を{}", mask, if *down { "押す" } else { "離す" }),
+            ob::MacroOp::Consumer { down, usage } => format!("メディア 0x{:02X} を{}", usage, if *down { "押す" } else { "離す" }),
+        })
+        .collect();
+    if parts.is_empty() { "空のマクロ".into() } else { parts.join(" → ") }
 }
 
 /// Back up the device, patch one profile sector, write it and verify by reading back.
@@ -888,7 +970,7 @@ fn onboard_write(
     }
     // Format 4 (keyboards): only the G-key slots were checked on a device.
     if inf.profile_format == 4 && button.is_none() {
-        anyhow::bail!("形式 4（キーボード）の本体プロファイルは、G キーの割り当てだけを書き込みます");
+        anyhow::bail!("形式 4 のキーボードの本体プロファイルには、G キーの割り当てだけを書き込みます");
     }
     if button.is_some_and(|b| b >= inf.button_count as usize) {
         anyhow::bail!("ボタン番号 {} はこの機器にありません", button.unwrap());

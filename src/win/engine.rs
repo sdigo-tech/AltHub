@@ -641,7 +641,7 @@ impl Worker {
         // A macro still playing would keep typing (or keep a key down) after we let go.
         super::macros::stop_and_wait();
         if let Ok(true) = super::remap::set(&[], &[]) {
-            self.log(format!("キーの入れ替えを解除しました（{}）", why));
+            self.log(format!("キーの入れ替えを解除しました。理由：{}", why));
         }
         self.release(why, true)
     }
@@ -665,10 +665,10 @@ impl Worker {
                 }
                 if ok {
                     self.diverted.remove(&unit);
-                    lines.push(format!("{}：G キーを本体に戻しました（{}）", d.name(), why));
+                    lines.push(format!("{}：G キーを本体に戻しました。理由：{}", d.name(), why));
                 } else {
                     failures.push(d.name());
-                    lines.push(format!("{}：G キーを本体に戻せませんでした（{}）。USB を挿し直すと戻ります", d.name(), why));
+                    lines.push(format!("{}：G キーを本体に戻せませんでした。USB を挿し直すと戻ります。理由：{}", d.name(), why));
                 }
             }
             // Lighting taken over by the PC goes back to the keyboard's own effect.
@@ -683,11 +683,11 @@ impl Worker {
                 if ok {
                     d.light_shown = None;
                     d.light_unsure = false;
-                    lines.push(format!("{}：ライトを本体の光り方に戻しました（{}）", d.name(), why));
+                    lines.push(format!("{}：ライトを本体の光り方に戻しました。理由：{}", d.name(), why));
                 } else {
                     // Kept as shown: the next release or apply tries again.
                     failures.push(d.name());
-                    lines.push(format!("{}：ライトを本体の光り方に戻せませんでした（{}）。USB を挿し直すと戻ります", d.name(), why));
+                    lines.push(format!("{}：ライトを本体の光り方に戻せませんでした。USB を挿し直すと戻ります。理由：{}", d.name(), why));
                 }
             }
             // A brightness the PC changed goes back to what the keyboard had.
@@ -700,11 +700,11 @@ impl Worker {
                 match r {
                     Ok(()) => {
                         d.bright_shown = None;
-                        lines.push(format!("{}：明るさを元に戻しました（{}）", d.name(), why));
+                        lines.push(format!("{}：明るさを元に戻しました。理由：{}", d.name(), why));
                     }
                     Err(_) => {
                         failures.push(d.name());
-                        lines.push(format!("{}：明るさを元に戻せませんでした（{}）", d.name(), why));
+                        lines.push(format!("{}：明るさを元に戻せませんでした。理由：{}", d.name(), why));
                     }
                 }
             }
@@ -716,10 +716,10 @@ impl Worker {
                     r = set_analog(d, &AnalogWant::default());
                 }
                 match r {
-                    Ok(()) => lines.push(format!("{}：作動点とラピッドトリガーを本体の設定に戻しました（{}）", d.name(), why)),
+                    Ok(()) => lines.push(format!("{}：作動点とラピッドトリガーを本体の設定に戻しました。理由：{}", d.name(), why)),
                     Err(_) => {
                         failures.push(d.name());
-                        lines.push(format!("{}：作動点とラピッドトリガーを戻せませんでした（{}）。USB を挿し直すと戻ります", d.name(), why));
+                        lines.push(format!("{}：作動点とラピッドトリガーを戻せませんでした。USB を挿し直すと戻ります。理由：{}", d.name(), why));
                     }
                 }
             }
@@ -731,10 +731,10 @@ impl Worker {
                     r = set_disabled(d, &[]);
                 }
                 match r {
-                    Ok(()) => lines.push(format!("{}：無効にしたキーを戻しました（{}）", d.name(), why)),
+                    Ok(()) => lines.push(format!("{}：無効にしたキーを戻しました。理由：{}", d.name(), why)),
                     Err(_) => {
                         failures.push(d.name());
-                        lines.push(format!("{}：無効にしたキーを戻せませんでした（{}）。USB を挿し直すと戻ります", d.name(), why));
+                        lines.push(format!("{}：無効にしたキーを戻せませんでした。USB を挿し直すと戻ります。理由：{}", d.name(), why));
                     }
                 }
             }
@@ -746,10 +746,10 @@ impl Worker {
                     r = set_keymap(d, None);
                 }
                 match r {
-                    Ok(()) => lines.push(format!("{}：キーの割り当てを本体の設定に戻しました（{}）", d.name(), why)),
+                    Ok(()) => lines.push(format!("{}：キーの割り当てを本体の設定に戻しました。理由：{}", d.name(), why)),
                     Err(_) => {
                         failures.push(d.name());
-                        lines.push(format!("{}：キーの割り当てを戻せませんでした（{}）。USB を挿し直すと戻ります", d.name(), why));
+                        lines.push(format!("{}：キーの割り当てを戻せませんでした。USB を挿し直すと戻ります。理由：{}", d.name(), why));
                     }
                 }
             }
@@ -926,14 +926,14 @@ impl Worker {
                     let limit = d.onboard_profiles.unwrap_or(16) as u16;
                     if slot > limit {
                         // A settings problem, not a device problem: keep the handle, no retry.
-                        failed = Some(format!("この機器の本体プロファイルは {} 個までです（設定は {}）", limit, slot));
+                        failed = Some(format!("この機器の本体プロファイルは {} 個までです。設定は {} です", limit, slot));
                     } else {
                     let stored = settings.stored.as_deref().map(|h| onboard::from_hex(h)).transpose();
                     let kept = kept_sectors(&desired.config, &unit);
                     let put = match stored {
                         // Three failed writes of the same copy: stop writing flash until it changes.
                         Ok(Some(data)) if d.stored_failures.get(&data).is_some_and(|n| *n >= 3) => {
-                            Err(onboard_dev::Settled("PC に保存した中身の書き込みに 3 回失敗したため止めています（中身を保存し直すか、機器を挿し直してください）".into()).into())
+                            Err(onboard_dev::Settled("PC に保存した中身の書き込みに 3 回失敗したため止めています。中身を保存し直すか、機器を挿し直してください".into()).into())
                         }
                         Ok(Some(data)) => {
                             let r = put_stored(d, slot, &data, &kept);
@@ -959,8 +959,8 @@ impl Worker {
                                 // The slot's contents changed: its G keys stand in from now on.
                                 refresh_fallback(d, Some(slot));
                             }
-                            logs.push(format!("{}：PC に保存した本体プロファイルを {} に書き込み、切り替え（読み戻しで確認）", d.name(), slot));
-                            parts.push(format!("本体プロファイル {}（PC の保存分）", slot));
+                            logs.push(format!("{}：PC に保存した本体プロファイルを {} に書き込んで切り替え、読み戻して確かめました", d.name(), slot));
+                            parts.push(format!("本体プロファイル {}・PC の保存分", slot));
                         }
                         Ok((_, changed)) => {
                             if changed && d.gkey_enabled {
@@ -972,7 +972,7 @@ impl Worker {
                                 d.keymap_unsure = true;
                             }
                             if changed {
-                                logs.push(format!("{}：本体プロファイル {} に切り替え（読み戻しで確認）", d.name(), slot));
+                                logs.push(format!("{}：本体プロファイル {} に切り替え、読み戻して確かめました", d.name(), slot));
                             }
                             parts.push(format!("本体プロファイル {}", slot));
                         }
@@ -1035,7 +1035,7 @@ impl Worker {
                         diverted.remove(&unit);
                         d.gkey_enabled = false;
                         d.drop_fallback();
-                        logs.push(format!("{}：G キーを本体に戻しました（このプロファイルでは PC の割り当てなし）", d.name()));
+                        logs.push(format!("{}：このプロファイルには PC の割り当てがないため、G キーを本体に戻しました", d.name()));
                     } else {
                         // Stays in `diverted`, so the next attempt retries the hand-back.
                         d.reset();
@@ -1422,7 +1422,7 @@ impl Worker {
             let d = resolve::resolve(&desired.config, &now, Some(&prev), desired.pinned.as_deref());
             let keep = now.kind != resolve::ForegroundKind::App || d.profile_id == desired.profile_id;
             if !keep {
-                self.log(format!("{} {}：プロファイルの切り替え中のため破棄（{}）", dev, g, a.describe()));
+                self.log(format!("{} {}：プロファイルの切り替え中のため破棄しました：{}", dev, g, a.describe()));
                 continue;
             }
             match super::actions::execute(&a, &format!("g:{}", key)) {
@@ -1596,7 +1596,7 @@ fn set_disabled(d: &mut Dev, usages: &[u8]) -> anyhow::Result<()> {
             if !d.disable_shown.is_empty() || d.disable_unsure {
                 set_disabled(d, &[])?;
             }
-            return Err(onboard_dev::Settled(format!("このキーボードが止められるのは {} 個までです（{} 個あります）", max, usages.len())).into());
+            return Err(onboard_dev::Settled(format!("このキーボードが止められるのは {} 個までです。いまは {} 個あります", max, usages.len())).into());
         }
         mark_keymap_live(&unit, true)?;
     }

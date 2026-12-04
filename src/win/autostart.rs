@@ -231,6 +231,53 @@ pub fn install_admin(src: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Apps run as administrator that may still get macros and one-shot actions, kept next to the
+/// administrator copy of the resident (only an administrator can change it).
+pub const ALLOWED_APPS: &str = "allowed-apps.json";
+
+/// The apps the user allowed (full paths, lower case). Empty without administrator mode.
+pub fn admin_allowed_apps() -> Vec<String> {
+    admin_dir()
+        .ok()
+        .and_then(|d| std::fs::read_to_string(d.join(ALLOWED_APPS)).ok())
+        .and_then(|t| serde_json::from_str::<Vec<String>>(&t).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| p.to_lowercase())
+        .collect()
+}
+
+/// Check a list of allowed apps: full paths of .exe files, at most 50.
+pub fn check_allowed_apps(paths: &[String]) -> Result<Vec<String>> {
+    if paths.len() > 50 {
+        anyhow::bail!("登録できるのは 50 個までです");
+    }
+    let mut out: Vec<String> = vec![];
+    for p in paths {
+        let path = Path::new(p);
+        if !path.is_absolute() || !p.to_lowercase().ends_with(".exe") || p.contains(['"', '|', '*', '?']) {
+            anyhow::bail!("「{}」は実行ファイルのフルパスではありません", p);
+        }
+        if !out.iter().any(|q| q.eq_ignore_ascii_case(p)) {
+            out.push(p.clone());
+        }
+    }
+    Ok(out)
+}
+
+/// Write the allowed apps. Must run as administrator (the folder is in Program Files).
+pub fn set_admin_allowed_apps(paths: &[String]) -> Result<()> {
+    let list = check_allowed_apps(paths)?;
+    let dir = admin_dir()?;
+    if !dir.join(ADMIN_PROGRAM).exists() {
+        anyhow::bail!("管理者として動かす設定がオフです");
+    }
+    let tmp = dir.join(format!("{}.tmp", ALLOWED_APPS));
+    std::fs::write(&tmp, serde_json::to_string_pretty(&list)?).with_context(|| format!("{} に書けません", dir.display()))?;
+    std::fs::rename(&tmp, dir.join(ALLOWED_APPS))?;
+    Ok(())
+}
+
 /// Remove the task and this account's Program Files copy. Must run as administrator.
 pub fn uninstall_admin() -> Result<()> {
     use windows::core::BSTR;
@@ -239,9 +286,10 @@ pub fn uninstall_admin() -> Result<()> {
         unsafe { folder.DeleteTask(&BSTR::from(admin_task_name()), 0) }.context("タスクを削除できません")?;
     }
     let dir = admin_dir()?;
+    let _ = std::fs::remove_file(dir.join(ALLOWED_APPS));
     let f = dir.join(ADMIN_PROGRAM);
     if f.exists() {
-        std::fs::remove_file(&f).with_context(|| format!("{} を消せません（動いていませんか）", f.display()))?;
+        std::fs::remove_file(&f).with_context(|| format!("{} を消せません。動いていないか確かめてください", f.display()))?;
     }
     // Only when empty: this account's folder, then the shared one.
     let _ = std::fs::remove_dir(&dir);
@@ -279,7 +327,7 @@ pub fn run_elevated(exe: &Path, args: &str) -> Result<()> {
             let _ = CloseHandle(info.hProcess);
         }
         if code != 0 {
-            anyhow::bail!("管理者としての処理に失敗しました（終了コード {}。設定フォルダーの logs\\admin.log に理由があります）", code);
+            anyhow::bail!("管理者としての処理に失敗しました。終了コード {}。設定フォルダーの logs\\admin.log に理由があります", code);
         }
     }
     Ok(())

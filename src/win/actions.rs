@@ -42,7 +42,7 @@ pub fn send_keys(spec: &str) -> Result<()> {
         // Spec: the failure code alone does not tell the cause (UIPI, secure desktop...).
         let err = unsafe { GetLastError() };
         bail!(
-            "キーを送れませんでした（{} / {} 件、コード {}）。送り先が管理者権限のアプリか、ロック画面の可能性があります",
+            "キーを送れませんでした。送り先が管理者権限のアプリか、ロック画面の可能性があります。送れた数 {} / {}、コード {}",
             sent,
             inputs.len(),
             err.0
@@ -107,7 +107,7 @@ pub fn run_via_explorer(path: &str, args: Option<&str>) -> Result<()> {
 /// administrator: then through Explorer).
 pub fn run(path: &str, args: Option<&str>) -> Result<()> {
     if elevated() {
-        return run_via_explorer(path, args).map_err(|e| anyhow!("{} を起動できませんでした（{}）", path, e));
+        return run_via_explorer(path, args).map_err(|e| anyhow!("{} を起動できませんでした：{}", path, e));
     }
     let p: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
     let a: Option<Vec<u16>> = args.map(|a| a.encode_utf16().chain(Some(0)).collect());
@@ -122,7 +122,7 @@ pub fn run(path: &str, args: Option<&str>) -> Result<()> {
         )
     };
     if (r.0 as isize) <= 32 {
-        bail!("{} を起動できませんでした（コード {}）", path, r.0 as isize);
+        bail!("{} を起動できませんでした。コード {}", path, r.0 as isize);
     }
     Ok(())
 }
@@ -131,19 +131,19 @@ pub fn execute(a: &Action, owner: &str) -> Result<()> {
     // Same rule as key actions (remap.rs): as administrator, keys from the user-writable
     // settings are not typed into another administrator window (stopping a macro is fine).
     let only_stops = matches!(a, Action::Macro { mode, .. } if super::macros::press_stops(*mode));
-    if !matches!(a, Action::Run { .. }) && !only_stops && elevated() && super::foreground::front_is_elevated() {
+    if !matches!(a, Action::Run { .. }) && !only_stops && elevated() && super::foreground::input_refused_in_front() {
         bail!("前面が管理者のアプリのため、送りませんでした");
     }
     match a {
         Action::Keys { keys } => send_keys(keys),
         Action::Run { path, args, enabled } => {
             if !*enabled {
-                bail!("この起動の割り当ては、読み込んだ設定のため無効のままです（設定画面で確認すると有効になります）");
+                bail!("この起動の割り当ては、読み込んだ設定のため無効のままです。設定画面で確かめると有効になります");
             }
             run(path, args.as_deref())
         }
         Action::Macro { enabled: false, .. } => {
-            bail!("このマクロは、読み込んだ設定のため無効のままです（設定画面で確認すると有効になります）")
+            bail!("このマクロは、読み込んだ設定のため無効のままです。設定画面で確かめると有効になります")
         }
         Action::Macro { steps, mode, .. } => match super::macros::press(steps, *mode, owner).map_err(|m| anyhow!(m))? {
             super::macros::Started::Playing => Ok(()),

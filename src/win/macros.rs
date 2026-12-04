@@ -207,7 +207,7 @@ fn run(events: &[(u16, bool, Duration)], stop: &AtomicBool) -> bool {
         }
         // As administrator, never type into another administrator window (the settings are
         // user-writable); the window in front may have changed since the macro started.
-        if super::actions::elevated() && super::foreground::front_is_elevated() {
+        if super::actions::elevated() && super::foreground::input_refused_in_front() {
             complete = false;
             break;
         }

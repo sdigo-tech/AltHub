@@ -145,7 +145,7 @@ unsafe fn read_camera(act: &IMFActivate) -> Camera {
     let source: IMFMediaSource = match act.ActivateObject() {
         Ok(s) => s,
         Err(e) => {
-            cam.note = Some(format!("開けません（他のアプリが使用中の可能性）：{}", e.message()));
+            cam.note = Some(format!("開けません。ほかのアプリが使っている可能性があります：{}", e.message()));
             return cam;
         }
     };

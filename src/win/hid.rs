@@ -42,7 +42,7 @@ pub fn known_model(pid: u16) -> Option<&'static str> {
         0xC33F => Some("G813"),
         0xC33C => Some("G512 Carbon"),
         0xC547 => Some("LIGHTSPEED レシーバー"),
-        0xC232 => Some("G HUB 仮想キーボード（ソフトウェア）"),
+        0xC232 => Some("G HUB の仮想キーボード"),
         _ => None,
     }
 }
@@ -171,7 +171,7 @@ pub fn list(probe: bool) -> Result<Vec<UsbDevice>> {
             }
             if dev.hidpp.is_empty() {
                 dev.probe_note = Some(if dev.is_receiver {
-                    "応答する機器なし（マウスがスリープ中・電源オフの可能性）".into()
+                    "応答する機器がありません。マウスがスリープ中か、電源が切れている可能性があります".into()
                 } else {
                     "HID++ の応答なし".into()
                 });

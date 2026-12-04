@@ -40,7 +40,7 @@ pub fn current(own_pid: u32) -> Foreground {
 
 pub fn describe(hwnd: HWND, own_pid: u32) -> Foreground {
     if hwnd.0.is_null() {
-        return Foreground::unreadable("前面ウィンドウがない（ロック画面・UAC・切替中など）");
+        return Foreground::unreadable("前面ウィンドウがありません。ロック画面や UAC の画面、切り替えの途中などです");
     }
     let mut pid = 0u32;
     unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
@@ -76,7 +76,7 @@ pub fn describe(hwnd: HWND, own_pid: u32) -> Foreground {
                     exe_name: None,
                     window_class,
                     path_source: PathSource::None,
-                    note: Some("ストアアプリの本体が見つからない（起動中・中断中の可能性）".into()),
+                    note: Some("ストアアプリの本体が見つかりません。起動中か中断中の可能性があります".into()),
                 }
             }
         }
@@ -239,6 +239,30 @@ pub fn install_hook(handler: Handler) -> windows::core::Result<()> {
 }
 
 /// Whether the window in front belongs to a program running as administrator.
+/// Whether input sent now would go to an app run as administrator that the user did not allow
+/// for macros (autostart::admin_allowed_apps; read again when the file changes).
+pub fn input_refused_in_front() -> bool {
+    use std::sync::Mutex;
+    use std::time::SystemTime;
+    static ALLOWED: Mutex<(Option<SystemTime>, Vec<String>)> = Mutex::new((None, Vec::new()));
+    let pid = unsafe {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid));
+        pid
+    };
+    if pid == 0 || !is_elevated(pid).unwrap_or(true) {
+        return false;
+    }
+    let Ok(path) = image_path(pid) else { return true };
+    let file = super::autostart::admin_dir().ok().map(|d| d.join(super::autostart::ALLOWED_APPS));
+    let mtime = file.as_ref().and_then(|f| std::fs::metadata(f).and_then(|m| m.modified()).ok());
+    let mut a = ALLOWED.lock().unwrap_or_else(|e| e.into_inner());
+    if a.0 != mtime {
+        *a = (mtime, super::autostart::admin_allowed_apps());
+    }
+    !a.1.contains(&path.to_lowercase())
+}
+
 pub fn front_is_elevated() -> bool {
     unsafe {
         let mut pid = 0u32;

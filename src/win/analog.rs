@@ -245,7 +245,7 @@ pub fn stored(o: &Opened) -> Result<Stored> {
         }
         let f = read_file(o, en.sector, en.len)?;
         if crc32(&f) != en.crc {
-            bail!("保存された{}のチェック値が合いません（形式が想定と違うため、書き込みません）", what);
+            bail!("保存された{}のチェック値が合いません。形式が想定と違うため、書き込みません", what);
         }
         parse_values(&f)
     };
@@ -405,7 +405,7 @@ pub fn watch_keys(o: &Opened, ms: u64, mut on_key: impl FnMut(u8) -> bool) -> Re
 fn check_depth(st: &Stored, tenths: u8) -> Result<()> {
     let max = st.travel.unwrap_or(25).saturating_sub(1).max(2);
     if !(1..=max).contains(&tenths) {
-        bail!("{:.1} mm は範囲外です（0.1〜{:.1} mm）", tenths as f32 / 10.0, max as f32 / 10.0);
+        bail!("{:.1} mm は範囲外です。0.1〜{:.1} mm で指定します", tenths as f32 / 10.0, max as f32 / 10.0);
     }
     Ok(())
 }

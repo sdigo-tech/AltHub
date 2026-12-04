@@ -255,11 +255,11 @@ impl KeyLight {
         match self {
             KeyLight::Fixed { color } => hex(color),
             KeyLight::Off => "消灯".into(),
-            KeyLight::Breathing { color, period_ms } => format!("呼吸 {}（{}）", hex(color), secs(period_ms)),
-            KeyLight::Cycle { period_ms } => format!("虹色に変わる（{}）", secs(period_ms)),
-            KeyLight::Wave { period_ms, direction } => format!("虹の波（{}、{}）", secs(period_ms), wave_direction(*direction)),
+            KeyLight::Breathing { color, period_ms } => format!("呼吸 {}・{}", hex(color), secs(period_ms)),
+            KeyLight::Cycle { period_ms } => format!("虹色に変わる・{}", secs(period_ms)),
+            KeyLight::Wave { period_ms, direction } => format!("虹の波・{}・{}", secs(period_ms), wave_direction(*direction)),
             KeyLight::Ripple { color } => format!("押したキーから波紋 {}", hex(color)),
-            KeyLight::Keys { color, keys } => format!("キーごとの色（下地 {}、{} キーは別の色）", hex(color), keys.len()),
+            KeyLight::Keys { color, keys } => format!("キーごとの色・下地 {}・{} キーは別の色", hex(color), keys.len()),
         }
     }
 }
@@ -346,17 +346,17 @@ pub const MACRO_MAX_WAIT_MS: u32 = 10_000;
 /// Why a macro cannot be played, or None.
 pub fn macro_problem(steps: &[MacroStep]) -> Option<String> {
     if steps.is_empty() {
-        return Some("マクロが空です（記録してください）".into());
+        return Some("マクロが空です。記録してください".into());
     }
     if steps.len() > MACRO_MAX_STEPS {
-        return Some(format!("マクロの操作は {} 個までです（{} 個あります）", MACRO_MAX_STEPS, steps.len()));
+        return Some(format!("マクロの操作は {} 個までです。いまは {} 個あります", MACRO_MAX_STEPS, steps.len()));
     }
     for s in steps {
         if !is_wait(&s.key) && crate::keys::remap_vk(&s.key).is_none() {
             return Some(format!("マクロの「{}」というキーは分かりません", s.key));
         }
         if s.wait > MACRO_MAX_WAIT_MS {
-            return Some(format!("マクロの待ち時間は 1 回 {} ms までです（{} ms があります）", MACRO_MAX_WAIT_MS, s.wait));
+            return Some(format!("マクロの待ち時間は 1 回 {} ms までです。{} ms の待ち時間があります", MACRO_MAX_WAIT_MS, s.wait));
         }
     }
     None
@@ -384,20 +384,20 @@ impl Action {
                 if *enabled {
                     format!("起動：{}", name)
                 } else {
-                    format!("起動：{}（無効。確認待ち）", name)
+                    format!("起動：{}・確かめるまで止めてあります", name)
                 }
             }
             Action::Macro { steps, enabled, mode } => {
                 let ms: u64 = steps.iter().map(|s| s.wait as u64).sum();
                 let keys: Vec<&str> = steps.iter().filter(|s| !s.up && !is_wait(&s.key)).map(|s| s.key.as_str()).take(8).collect();
                 format!(
-                    "マクロ（{}{} 操作、{:.1} 秒：{}{}）{}",
+                    "マクロ：{}{} 操作・{:.1} 秒・{}{}{}",
                     mode.text(),
                     steps.len(),
                     ms as f64 / 1000.0,
                     keys.join(" "),
                     if steps.iter().filter(|s| !s.up).count() > 8 { " …" } else { "" },
-                    if *enabled { "" } else { "（無効。確認待ち）" }
+                    if *enabled { "" } else { "・確かめるまで止めてあります" }
                 )
             }
         }
@@ -468,7 +468,7 @@ impl Config {
         for (model, keys) in &self.keyboard_keys {
             for (code, n) in keys {
                 if !crate::keymap::LEARN_CODES.contains(&code.as_str()) || analog_key(n).is_none() {
-                    push(format!("覚えたキーの番号（機種 {}）：「{}」→「{}」は使えません", model, code, n));
+                    push(format!("機種 {} で覚えたキーの番号：「{}」→「{}」は使えません", model, code, n));
                 }
             }
         }
@@ -538,10 +538,10 @@ impl Config {
                     match crate::onboard::from_hex(hex) {
                         Ok(b) => {
                             if let Err(m) = crate::onboard::Profile::parse(&b) {
-                                push(format!("プロファイル「{}」の機器 {}：PC に保存した本体プロファイルを読めません（{}）", p.name, unit, m));
+                                push(format!("プロファイル「{}」の機器 {}：PC に保存した本体プロファイルを読めません：{}", p.name, unit, m));
                             }
                         }
-                        Err(m) => push(format!("プロファイル「{}」の機器 {}：PC に保存した本体プロファイルを読めません（{}）", p.name, unit, m)),
+                        Err(m) => push(format!("プロファイル「{}」の機器 {}：PC に保存した本体プロファイルを読めません：{}", p.name, unit, m)),
                     }
                 }
                 if d.brightness.is_some_and(|b| b > 100) {
@@ -576,13 +576,13 @@ impl Config {
                 if let Some(KeyLight::Keys { keys, .. }) = &d.lighting {
                     for k in keys.keys() {
                         if !k.parse::<u8>().is_ok_and(|z| z >= 1) {
-                            push(format!("プロファイル「{}」の機器 {} のキーごとの色：「{}」はキーの番号ではありません（1〜255）", p.name, unit, k));
+                            push(format!("プロファイル「{}」の機器 {} のキーごとの色：「{}」はキーの番号ではありません。1〜255 で指定します", p.name, unit, k));
                         }
                     }
                 }
                 if let Some(KeyLight::Breathing { period_ms, .. } | KeyLight::Cycle { period_ms } | KeyLight::Wave { period_ms, .. }) = &d.lighting {
                     if !(500..=60000).contains(period_ms) {
-                        push(format!("プロファイル「{}」の機器 {} のライトの速さ {} ms は範囲外です（500〜60000）", p.name, unit, period_ms));
+                        push(format!("プロファイル「{}」の機器 {} のライトの速さ {} ms は範囲外です。500〜60000 で指定します", p.name, unit, period_ms));
                     }
                 }
                 for (g, guard) in &d.guards {
@@ -594,7 +594,7 @@ impl Config {
                     // Exactly "G1".."G32" (the engine looks keys up by this exact name).
                     let n = g.strip_prefix('G').filter(|n| !n.starts_with('0')).and_then(|n| n.parse::<u8>().ok());
                     if !n.is_some_and(|n| (1..=32).contains(&n)) {
-                        push(format!("プロファイル「{}」の「{}」は G キーの名前ではありません（G1〜G32）", p.name, g));
+                        push(format!("プロファイル「{}」の「{}」は G キーの名前ではありません。G1〜G32 で指定します", p.name, g));
                     }
                     if let Some(m) = a.problem() {
                         push(format!("プロファイル「{}」の {}：{}", p.name, g, m));
@@ -617,12 +617,12 @@ impl Config {
                     None => push(format!("プロファイル「{}」のキーの入れ替え：「{}」というキーは分かりません", p.name, from)),
                     // Only keyboard keys are seen by the keyboard hook.
                     Some(vk) if crate::keys::is_mouse_vk(vk) => {
-                        push(format!("プロファイル「{}」のキーの入れ替え：マウスのボタン（{}）は押すキーにできません", p.name, from))
+                        push(format!("プロファイル「{}」のキーの入れ替え：マウスのボタン {} は押すキーにできません", p.name, from))
                     }
                     _ => {}
                 }
                 if crate::keys::remap_combo(to).is_none() {
-                    push(format!("プロファイル「{}」のキーの入れ替え：「{}」というキー（組み合わせ）は分かりません", p.name, to));
+                    push(format!("プロファイル「{}」のキーの入れ替え：「{}」というキーや組み合わせは分かりません", p.name, to));
                 }
                 if from.eq_ignore_ascii_case(to) {
                     push(format!("プロファイル「{}」のキーの入れ替え：{} を同じキーに置き換えています", p.name, from));
@@ -634,7 +634,7 @@ impl Config {
                 match crate::keys::remap_vk(k) {
                     None => push(format!("プロファイル「{}」のキーの割り当て：「{}」というキーは分かりません", p.name, k)),
                     Some(vk) if crate::keys::is_mouse_vk(vk) => {
-                        push(format!("プロファイル「{}」のキーの割り当て：マウスのボタン（{}）は押すキーにできません", p.name, k))
+                        push(format!("プロファイル「{}」のキーの割り当て：マウスのボタン {} は押すキーにできません", p.name, k))
                     }
                     _ => {}
                 }
@@ -646,7 +646,7 @@ impl Config {
         let mut conflicts: Vec<_> = owners.into_iter().filter(|(_, v)| v.len() > 1).collect();
         conflicts.sort();
         for (key, names) in conflicts {
-            push(format!("同じアプリ（{}）が複数のプロファイルに登録されています：{}", key, names.join("、")));
+            push(format!("同じアプリ {} が複数のプロファイルに登録されています：{}", key, names.join("、")));
         }
         issues
     }
@@ -719,7 +719,7 @@ pub fn move_device(cfg: &mut Config, old: &str, new: &str) -> Result<usize> {
     let (old, new) = (old.to_uppercase(), new.to_uppercase());
     // Unit IDs are 8 hex digits; a typo must not create settings for a device that does not exist.
     if new.len() != 8 || !new.chars().all(|c| c.is_ascii_hexdigit()) {
-        bail!("新しい機器のユニット ID「{}」は 8 桁の 16 進数ではありません（`ahub devices` で確認できます）", new);
+        bail!("新しい機器のユニット ID「{}」は 8 桁の 16 進数ではありません。`ahub devices` で確かめられます", new);
     }
     if old == new {
         bail!("同じ機器です");
@@ -792,7 +792,7 @@ impl AppMatch {
 pub fn diff(old: &Config, new: &Config) -> Vec<String> {
     let mut out = Vec::new();
     if old.osd != new.osd {
-        out.push(format!("切り替えの表示（OSD）：{} → {}", if old.osd { "表示" } else { "なし" }, if new.osd { "表示" } else { "なし" }));
+        out.push(format!("切り替えの表示：{} → {}", if old.osd { "表示" } else { "なし" }, if new.osd { "表示" } else { "なし" }));
     }
     if old.status != new.status {
         let on = |b: bool| if b { "する" } else { "しない" };
@@ -862,7 +862,7 @@ pub fn diff(old: &Config, new: &Config) -> Vec<String> {
                             (Some(_), None) => "削除",
                             _ => "変更",
                         };
-                        out.push(format!("    機器 {} の PC に保存した本体プロファイル（切り替えで {} 番に書き込む）：{}", u, slot(after), what));
+                        out.push(format!("    機器 {} の PC に保存した本体プロファイル。切り替えで {} 番に書き込みます：{}", u, slot(after), what));
                     }
                     let light = |d: Option<&DeviceSettings>| d.and_then(|d| d.lighting.as_ref()).map(|l| l.describe()).unwrap_or("なし".into());
                     if before.and_then(|d| d.lighting.as_ref()) != after.and_then(|d| d.lighting.as_ref()) {
@@ -1069,7 +1069,7 @@ impl FileLock {
                 }
                 Err(e) => {
                     if std::time::Instant::now() > deadline {
-                        bail!("ほかの操作が使用中です（{}）。少し待ってから試してください：{}", lock.display(), e);
+                        bail!("ほかの操作が使用中です。少し待ってから試してください：{} {}", lock.display(), e);
                     }
                     std::thread::sleep(std::time::Duration::from_millis(50));
                 }
@@ -1109,7 +1109,7 @@ impl FileLock {
                         continue;
                     }
                     if std::time::Instant::now() > deadline {
-                        bail!("ほかの操作が設定を編集中です（{}）。少し待ってから試してください", lock.display());
+                        bail!("ほかの操作が設定を編集中です。少し待ってから試してください：{}", lock.display());
                     }
                     std::thread::sleep(std::time::Duration::from_millis(50));
                 }

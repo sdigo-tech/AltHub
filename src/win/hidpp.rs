@@ -268,7 +268,7 @@ impl Channel {
     /// device itself). Protected daily devices and unidentified devices are refused.
     pub fn authorize_writes(&self, devidx: u8, usb_pid: u16, unit_id: Option<String>, model_ids: Vec<String>) -> Result<(), String> {
         if usb_pid != self.usb_pid.get() {
-            return Err("機器の取り違えを防ぐため書き込みません（PID が一致しない）".into());
+            return Err("機器の取り違えを防ぐため書き込みません。PID が一致しません".into());
         }
         crate::protect::ensure_writable(&crate::protect::Target {
             usb_pid,
@@ -720,7 +720,7 @@ pub fn probe(ch: &Channel, devidx: u8) -> Option<DeviceProbe> {
                 3 => "満充電",
                 _ => "不明",
             };
-            d.battery = Some(format!("{}%（{}）", r[0], charging));
+            d.battery = Some(format!("{}%・{}", r[0], charging));
         }
     } else if index_of.contains_key(&BATTERY_STATUS) {
         if let Ok(r) = ch.call(devidx, BATTERY_STATUS, 0, &[]) {
@@ -744,7 +744,7 @@ pub fn probe(ch: &Channel, devidx: u8) -> Option<DeviceProbe> {
 /// Open a HID++ long-report collection by its OS path.
 pub fn open(api: &hidapi::HidApi, path: &std::ffi::CStr, usb_pid: u16, timeout: Duration) -> Result<Channel> {
     if crate::protect::pid_protected(usb_pid) {
-        return Err(anyhow!("保護中の機器（PID {:04X}）は開きません", usb_pid));
+        return Err(anyhow!("保護中の機器 PID {:04X} は開きません", usb_pid));
     }
     let dev = api.open_path(path).map_err(|e| anyhow!("開けません：{}", e))?;
     let ch = Channel::new(dev, timeout);

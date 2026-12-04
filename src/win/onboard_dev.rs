@@ -39,7 +39,7 @@ impl Opened {
         let r = self.ch.call(self.devidx, hidpp::DEVICE_INFO, 0, &[]).map_err(e)?;
         let unit: String = r[1..5].iter().map(|x| format!("{:02X}", x)).collect();
         if self.probe.unit_id.as_deref() != Some(unit.as_str()) {
-            bail!("機器の取り違えを防ぐため書き込みません（ユニット ID が一致しない）");
+            bail!("機器の取り違えを防ぐため書き込みません。ユニット ID が一致しません");
         }
         self.ch
             .authorize_writes(self.devidx, self.usb.pid, self.probe.unit_id.clone(), self.probe.model_ids.clone())
@@ -80,7 +80,7 @@ pub fn open(selector: &str) -> Result<Opened> {
         }
     }
     let (dev, probe) = match matches.len() {
-        0 => bail!("「{}」に当てはまる機器がありません（`ahub devices` で確認できます）", selector),
+        0 => bail!("「{}」に当てはまる機器がありません。`ahub devices` で確かめられます", selector),
         1 => matches.into_iter().next().unwrap(),
         _ => bail!(
             "「{}」に当てはまる機器が複数あります：{}",
@@ -114,7 +114,7 @@ pub fn write_blocker(o: &Opened, inf: &Info) -> Option<String> {
     }
     if !format_writable(inf, o.probe.device_type.as_deref()) {
         return Some(format!(
-            "本体プロファイルの形式（メモリ {}・形式 {}）は、データの並びを確かめていないため書き込みません（表示だけ）",
+            "本体プロファイルの形式 メモリ {}・形式 {} は、データの並びを確かめていないため、表示だけにして書き込みません",
             inf.memory_model, inf.profile_format
         ));
     }
@@ -138,7 +138,7 @@ pub fn migrate_source_blocker(inf: &Info, kind: Option<&str>, live: bool) -> Opt
     }
     if inf.memory_model != 1 || !WRITABLE_FORMATS.contains(&inf.profile_format) {
         return Some(format!(
-            "元の本体プロファイルの形式（メモリ {}・形式 {}）は、データの並びを確かめていないため移せません",
+            "元の本体プロファイルの形式 メモリ {}・形式 {} は、データの並びを確かめていないため移せません",
             inf.memory_model, inf.profile_format
         ));
     }
@@ -192,7 +192,7 @@ fn programdata() -> Result<std::path::PathBuf> {
     use windows::Win32::UI::Shell::{FOLDERID_ProgramData, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
     unsafe {
         let p = SHGetKnownFolderPath(&FOLDERID_ProgramData, KF_FLAG_DEFAULT, None)
-            .map_err(|e| anyhow!("共有フォルダー（ProgramData）が見つからないため書き込みません：{}", e.message()))?;
+            .map_err(|e| anyhow!("共有フォルダー ProgramData が見つからないため書き込みません：{}", e.message()))?;
         Ok(std::path::PathBuf::from(super::take_pwstr(p)))
     }
 }
@@ -201,7 +201,7 @@ fn programdata() -> Result<std::path::PathBuf> {
 pub fn read_directory(o: &Opened, inf: &Info) -> Result<Vec<onboard::DirEntry>> {
     let dir = read_sector(o, 0, inf.sector_size)?;
     if !onboard::crc_ok(&dir) {
-        bail!("プロファイルの一覧（セクター 0）のチェックサムが一致しません。書き込みません");
+        bail!("プロファイルの一覧のセクター 0 で、チェックサムが一致しません。書き込みません");
     }
     Ok(onboard::parse_directory(&dir))
 }
@@ -359,6 +359,67 @@ pub fn save_dump(d: &Dump) -> Result<std::path::PathBuf> {
 
 /// Write one user profile sector and verify by reading it back.
 /// Refuses ROM sectors, sectors not listed in the directory, and data that does not parse.
+/// A sector a new macro may go to: after the profiles, not listed in the directory, not used
+/// by any profile's button, and erased (all 0xFF: flash only turns 1s into 0s, so a macro is
+/// written into erased space only).
+pub fn free_macro_sector(o: &Opened, inf: &Info) -> Result<Option<u16>> {
+    let dir = read_directory(o, inf)?;
+    let mut used: Vec<u16> = dir.iter().map(|d| d.sector).collect();
+    for d in &dir {
+        if let Ok(p) = Profile::parse(&read_sector(o, d.sector, inf.sector_size)?) {
+            for b in p.buttons.iter().chain(p.alt_buttons.iter()) {
+                if let onboard::Binding::Macro { page, .. } = b {
+                    used.push(*page as u16);
+                }
+            }
+        }
+    }
+    let first = inf.profile_count as u16 + 1;
+    for s in first..inf.sector_count as u16 {
+        if s == 0 || used.contains(&s) {
+            continue;
+        }
+        if read_sector(o, s, inf.sector_size)?.iter().all(|b| *b == 0xFF) {
+            return Ok(Some(s));
+        }
+    }
+    Ok(None)
+}
+
+/// Write a macro sector (no CRC, as G HUB does). The device answers the end of the write with
+/// error 0x04 (no valid CRC) but keeps the bytes, so the sector is read back to be sure.
+pub fn write_macro_sector(o: &Opened, sector: u16, data: &[u8]) -> Result<()> {
+    let inf = info(o)?;
+    if let Some(why) = write_blocker(o, &inf) {
+        bail!(why);
+    }
+    if data.len() != inf.sector_size as usize {
+        bail!("データの大きさ（{}）がセクターの大きさ（{}）と違います", data.len(), inf.sector_size);
+    }
+    if sector <= inf.profile_count as u16 || sector >= inf.sector_count as u16 || read_directory(o, &inf)?.iter().any(|d| d.sector == sector) {
+        bail!("セクター 0x{:04X} はマクロの置き場所ではありません", sector);
+    }
+    let s = sector.to_be_bytes();
+    let n = (data.len() as u16).to_be_bytes();
+    let _exclusive = o.ch.exclusive().map_err(e)?;
+    let failed = |err: anyhow::Error| anyhow::Error::new(WriteFailed(format!("{:#}", err)));
+    o.ch.write_call(o.devidx, ONBOARD_PROFILES, 6, &[s[0], s[1], 0, 0, n[0], n[1]]).map_err(|x| failed(e(x)))?;
+    for chunk in data.chunks(16) {
+        let mut buf = [0u8; 16];
+        buf[..chunk.len()].copy_from_slice(chunk);
+        o.ch.write_call(o.devidx, ONBOARD_PROFILES, 7, &buf).map_err(|x| failed(e(x)))?;
+    }
+    match o.ch.write_call(o.devidx, ONBOARD_PROFILES, 8, &[]) {
+        Ok(_) | Err(super::hidpp::CallError::Device(0x04)) => {}
+        Err(x) => return Err(failed(e(x))),
+    }
+    let back = read_sector(o, sector, inf.sector_size).map_err(failed)?;
+    if back != data {
+        return Err(failed(anyhow!("マクロを書き込んだあと、読み戻した中身が一致しません。セクター 0x{:04X}", sector)));
+    }
+    Ok(())
+}
+
 pub fn write_profile_sector(o: &Opened, sector: u16, data: &[u8]) -> Result<()> {
     write_sector_checked(o, sector, data, false)
 }
@@ -374,7 +435,7 @@ fn write_sector_checked(o: &Opened, sector: u16, data: &[u8], repair: bool) -> R
         bail!("データの大きさ（{}）がセクターの大きさ（{}）と違います", data.len(), inf.sector_size);
     }
     if sector == 0 || sector >= ROM_SECTOR_BASE {
-        bail!("セクター 0x{:04X} には書き込みません（ディレクトリまたは ROM）", sector);
+        bail!("セクター 0x{:04X} は、ディレクトリか ROM なので書き込みません", sector);
     }
     if !read_directory(o, &inf)?.iter().any(|d| d.sector == sector) {
         bail!("セクター 0x{:04X} はプロファイルの一覧にありません", sector);
@@ -401,7 +462,7 @@ fn write_sector_checked(o: &Opened, sector: u16, data: &[u8], repair: bool) -> R
     o.ch.write_call(o.devidx, ONBOARD_PROFILES, 8, &[]).map_err(|x| failed(e(x)))?;
     let back = read_sector(o, sector, inf.sector_size).map_err(failed)?;
     if back != data {
-        return Err(failed(anyhow!("書き込み後の読み戻しが一致しません（セクター 0x{:04X}）。バックアップから戻してください", sector)));
+        return Err(failed(anyhow!("書き込んだあと、読み戻した中身が一致しません。バックアップから戻してください。セクター 0x{:04X}", sector)));
     }
     Ok(())
 }
@@ -432,7 +493,7 @@ pub fn stored_writable(o: &Opened, inf: &Info) -> Option<String> {
         return Some(why);
     }
     if inf.profile_format == 4 {
-        return Some("この機器（形式 4）には、本体プロファイルを丸ごと書き込みません".into());
+        return Some("形式 4 のこの機器には、本体プロファイルを丸ごと書き込みません".into());
     }
     None
 }
@@ -452,7 +513,7 @@ pub fn put_stored_profile(o: &Opened, slot: u16, data: &[u8], kept: impl Fn(&[u8
         return Err(Settled(format!("本体プロファイルの形式 {} には、PC に保存した中身を書き込みません", inf.profile_format)).into());
     }
     if data.len() != inf.sector_size as usize {
-        return Err(Settled(format!("PC に保存した中身の大きさ（{}）が、この機器のセクター（{}）と違います", data.len(), inf.sector_size)).into());
+        return Err(Settled(format!("PC に保存した中身の大きさ {} が、この機器のセクターの大きさ {} と違います", data.len(), inf.sector_size)).into());
     }
     Profile::parse(data).map_err(|m| Settled(format!("PC に保存した中身を解釈できません：{}", m)))?;
     let _lock = lock_device(o)?;
@@ -465,7 +526,7 @@ pub fn put_stored_profile(o: &Opened, slot: u16, data: &[u8], kept: impl Fn(&[u8
         return Ok(false); // already there: the slot is just selected (also on format 4)
     }
     if inf.profile_format == 4 {
-        return Err(Settled("この機器（形式 4）には、本体プロファイルを丸ごと書き込みません".into()).into());
+        return Err(Settled("形式 4 のこの機器には、本体プロファイルを丸ごと書き込みません".into()).into());
     }
     if !kept(&before) {
         let fp = format!("{}:{}:{}", o.unit_id(), entry.sector, onboard::fingerprint(&before));
@@ -520,7 +581,7 @@ pub fn set_current_profile(o: &Opened, number: u16) -> Result<()> {
 /// Every entry is checked before the first write, so a bad backup changes nothing.
 pub fn restore(o: &Opened, d: &Dump) -> Result<usize> {
     if d.unit_id.is_empty() || d.unit_id != o.unit_id() || d.usb_pid != o.usb.pid {
-        bail!("バックアップは別の機器（{} / PID {:04X}）のものです", d.unit_id, d.usb_pid);
+        bail!("バックアップは別の機器のものです：{} / PID {:04X}", d.unit_id, d.usb_pid);
     }
     let inf = info(o)?;
     if let Some(why) = write_blocker(o, &inf) {

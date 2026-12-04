@@ -105,7 +105,9 @@ impl Binding {
             }
             Binding::Special { code } => [0x90, code, 0x00, 0x00],
             Binding::Disabled => [0xFF, 0xFF, 0xFF, 0xFF],
-            Binding::Macro { .. } | Binding::Unknown { .. } => return None,
+            // A macro in onboard memory: [00, sector, offset (BE u16)].
+            Binding::Macro { page, offset } => [0x00, page, 0x00, offset],
+            Binding::Unknown { .. } => return None,
         })
     }
 
@@ -163,7 +165,7 @@ impl Binding {
                 None => format!("メディア 0x{:04X}", usage),
             },
             Binding::Special { code } => special_name(*code).map(String::from).unwrap_or(format!("特殊 0x{:02X}", code)),
-            Binding::Macro { page, offset } => format!("マクロ（{}:{}）", page, offset),
+            Binding::Macro { page, offset } => format!("マウスに保存したマクロ {}:{}", page, offset),
             Binding::Disabled => "無効".into(),
             Binding::Unknown { raw } => format!("不明 {:02X}{:02X}{:02X}{:02X}", raw[0], raw[1], raw[2], raw[3]),
         }
@@ -179,7 +181,7 @@ pub const SPECIALS: &[(u8, &str, &str)] = &[
     (0x04, "dpi-down", "DPI 下げ"),
     (0x05, "dpi-cycle", "DPI 循環"),
     (0x06, "dpi-default", "DPI 既定"),
-    (0x07, "dpi-shift", "DPI シフト（スナイパー）"),
+    (0x07, "dpi-shift", "DPI シフト"),
     (0x08, "profile-up", "プロファイル 次"),
     (0x09, "profile-down", "プロファイル 前"),
     (0x0A, "profile-cycle", "プロファイル 循環"),
@@ -258,6 +260,79 @@ impl Profile {
 }
 
 /// Change one button binding in a sector copy and fix the CRC.
+/// One step of a macro the device plays by itself (onboard macro format 1, as libratbag,
+/// cvuchener/hidpp and Deadband describe it; the last checked on a G502 X).
+#[derive(Clone, Debug, PartialEq)]
+pub enum MacroOp {
+    /// Wait (ms).
+    Delay(u16),
+    /// A key: HID modifier bits and keyboard usage (0 = modifiers only).
+    Key { down: bool, modifiers: u8, key: u8 },
+    /// Mouse buttons (bit n-1 = button n).
+    Mouse { down: bool, mask: u16 },
+    /// A consumer-page usage (volume and such).
+    Consumer { down: bool, usage: u16 },
+}
+
+/// The opcodes of a macro, ended by 0xFF. Long waits are split (at most 65535 ms each).
+pub fn encode_macro(ops: &[MacroOp]) -> Vec<u8> {
+    let mut out = vec![];
+    for op in ops {
+        match *op {
+            MacroOp::Delay(ms) => {
+                if ms > 0 {
+                    out.push(0x40);
+                    out.extend_from_slice(&ms.to_be_bytes());
+                }
+            }
+            MacroOp::Key { down, modifiers, key } => out.extend_from_slice(&[if down { 0x43 } else { 0x44 }, modifiers, key]),
+            MacroOp::Mouse { down, mask } => {
+                out.push(if down { 0x41 } else { 0x42 });
+                out.extend_from_slice(&mask.to_be_bytes());
+            }
+            MacroOp::Consumer { down, usage } => {
+                out.push(if down { 0x45 } else { 0x46 });
+                out.extend_from_slice(&usage.to_be_bytes());
+            }
+        }
+    }
+    out.push(0xFF);
+    out
+}
+
+/// Read a macro back (to show it): None when it holds an opcode this does not know.
+pub fn decode_macro(bytes: &[u8]) -> Option<Vec<MacroOp>> {
+    let mut out = vec![];
+    let mut i = 0;
+    loop {
+        let op = *bytes.get(i)?;
+        let b = |k: usize| bytes.get(i + k).copied();
+        let w = || Some(u16::from_be_bytes([b(1)?, b(2)?]));
+        match op {
+            0xFF => return Some(out),
+            0x00 => {}
+            0x40 => out.push(MacroOp::Delay(w()?)),
+            0x41 | 0x42 => out.push(MacroOp::Mouse { down: op == 0x41, mask: w()? }),
+            0x43 | 0x44 => out.push(MacroOp::Key { down: op == 0x43, modifiers: b(1)?, key: b(2)? }),
+            0x45 | 0x46 => out.push(MacroOp::Consumer { down: op == 0x45, usage: w()? }),
+            _ => return None,
+        }
+        // Operand length from the top bits: 0x00-family 1, 0x20 2, 0x40 3, 0x60 5 bytes.
+        i += [1, 2, 3, 5][((op >> 5) & 3) as usize];
+    }
+}
+
+/// A whole macro sector: the macro at the start, 0xFF everywhere else (no CRC: G HUB writes
+/// macro sectors that way). None when it does not fit.
+pub fn macro_sector_image(body: &[u8], size: usize) -> Option<Vec<u8>> {
+    if body.len() > size {
+        return None;
+    }
+    let mut s = vec![0xFF; size];
+    s[..body.len()].copy_from_slice(body);
+    Some(s)
+}
+
 pub fn patch_button(sector: &[u8], slot: usize, alt: bool, b: &Binding) -> Result<Vec<u8>, String> {
     Profile::parse(sector)?;
     if slot >= BUTTON_SLOTS {
@@ -453,7 +528,7 @@ pub fn fingerprint(b: &[u8]) -> String {
 
 fn describe_dpi(p: &Profile) -> String {
     let used: Vec<String> = p.dpi.iter().filter(|d| **d != 0 && **d != 0xFFFF).map(|d| d.to_string()).collect();
-    format!("{}（既定 {}・シフト {}）", used.join(" / "), p.default_dpi_index as usize + 1, p.switched_dpi_index as usize + 1)
+    format!("{}・既定 {}・シフト {}", used.join(" / "), p.default_dpi_index as usize + 1, p.switched_dpi_index as usize + 1)
 }
 
 /// Copy button bindings (both layers) and optionally DPI from the profile sector `src` of the
@@ -491,7 +566,7 @@ pub fn migrate(src: &[u8], dst: &[u8], src_count: usize, dst_count: usize, basic
                     let changed = true;
                     let mut after = b.describe();
                     if changed && after == before {
-                        after.push_str("（中身が違う）");
+                        after.push_str("・中身が違う");
                     }
                     rows.push(MigrateRow { button: i, shift, before, after, skipped: None, changed });
                 }
@@ -521,6 +596,26 @@ pub fn migrate(src: &[u8], dst: &[u8], src_count: usize, dst_count: usize, basic
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn onboard_macros_encode_like_the_known_ones() {
+        // libratbag #1862 (a G502 HERO's macro): 2, 300 ms, release, 1 s, 6, 300 ms, release.
+        let k = |down, key| MacroOp::Key { down, modifiers: 0, key };
+        let ops = vec![k(true, 0x1F), MacroOp::Delay(300), k(false, 0x1F), MacroOp::Delay(1000), k(true, 0x23), MacroOp::Delay(300), k(false, 0x23)];
+        let b = encode_macro(&ops);
+        let hex: String = b.iter().map(|x| format!("{:02X}", x)).collect();
+        assert_eq!(hex, "43001F40012C44001F4003E843002340012C440023FF");
+        assert_eq!(decode_macro(&b), Some(ops));
+        // Modifiers alone, mouse buttons, media keys; a zero wait is not written.
+        let more = vec![MacroOp::Key { down: true, modifiers: 0x02, key: 0 }, MacroOp::Delay(0), MacroOp::Mouse { down: true, mask: 1 }, MacroOp::Consumer { down: false, usage: 0xE9 }];
+        let b = encode_macro(&more);
+        assert_eq!(b, vec![0x43, 0x02, 0x00, 0x41, 0x00, 0x01, 0x46, 0x00, 0xE9, 0xFF]);
+        let img = macro_sector_image(&b, 255).unwrap();
+        assert_eq!(img.len(), 255);
+        assert!(img[b.len()..].iter().all(|x| *x == 0xFF));
+        assert!(macro_sector_image(&[0; 300], 255).is_none());
+        assert_eq!(decode_macro(&[0x99]), None);
+    }
 
     #[test]
     fn media_keys_are_consumer_bindings() {
@@ -626,6 +721,8 @@ mod tests {
     fn disabled_is_ff_and_zero_is_macro() {
         assert_eq!(Binding::Disabled.encode().unwrap(), [0xFF; 4]);
         assert_eq!(Binding::decode([0, 0, 0, 0]), Binding::Macro { page: 0, offset: 0 });
+        // A macro in sector 6 at its start, as G HUB and Deadband point at one.
+        assert_eq!(Binding::Macro { page: 6, offset: 0 }.encode(), Some([0x00, 0x06, 0x00, 0x00]));
     }
 
     #[test]

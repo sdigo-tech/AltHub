@@ -116,7 +116,13 @@ fn run() -> Result<()> {
             match (args.get(1).map(String::as_str), args.get(2)) {
                 (Some("on"), Some(src)) => a::install_admin(std::path::Path::new(src)),
                 (Some("off"), _) => a::uninstall_admin(),
-                _ => bail!("ahub admin-apply on <フォルダー> | off"),
+                // The apps run as administrator that may get macros ("path|path", paths cannot
+                // contain "|").
+                (Some("apps"), list) => {
+                    let paths: Vec<String> = list.map(|l| l.split('|').filter(|p| !p.is_empty()).map(String::from).collect()).unwrap_or_default();
+                    a::set_admin_allowed_apps(&paths)
+                }
+                _ => bail!("ahub admin-apply on <フォルダー> | off | apps <パス|パス>"),
             }
         }
         Some("open-as-user") => {
