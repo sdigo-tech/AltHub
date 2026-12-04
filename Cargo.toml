@@ -1,0 +1,55 @@
+[package]
+name = "alt-hub"
+version = "1.0.0"
+edition = "2021"
+publish = false
+description = "A lightweight replacement for Logitech G HUB"
+
+[dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+tao = "0.38"
+wry = "0.58"
+hidapi = { version = "2.6", default-features = false, features = ["windows-native"] }
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Shell",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_System_Threading",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Com",
+    "Win32_System_Ole",
+    "Win32_System_Variant",
+    "Win32_System_TaskScheduler",
+    "Win32_System_DataExchange",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Services",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_Media",
+    "Win32_Media_MediaFoundation",
+    "Win32_Media_DirectShow",
+    "Win32_Graphics_Gdi",
+    "Devices_Lights",
+    "Devices_Enumeration",
+    "Foundation",
+    "Foundation_Collections",
+] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
+
+[build-dependencies]
+embed-resource = "2"
