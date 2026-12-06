@@ -159,6 +159,42 @@ impl Dev {
     }
 }
 
+/// Battery readings come from the device's own events; asking is the fallback this often.
+const BATTERY_POLL: Duration = Duration::from_secs(300);
+
+enum BatteryEvent {
+    /// The device reported its battery: percent, charging.
+    Level(u8, bool),
+    /// The device has just connected (woke up, or came into range).
+    Woke,
+}
+
+/// A device event about the battery or the wireless link. The feature numbers come from the
+/// list the device gave when it was examined, so nothing is sent to match an event.
+fn battery_event(probe: Option<&DeviceProbe>, battery: Option<bool>, devidx: u8, r: &[u8]) -> Option<BatteryEvent> {
+    // An event: long report, this device, function 0 and software ID 0.
+    if r.len() < 7 || r[0] != 0x11 || r[1] != devidx || r[3] != 0x00 {
+        return None;
+    }
+    let p = probe?;
+    let index_of = |id: u16| {
+        let id = format!("0x{:04X}", id);
+        p.features.iter().find(|f| f.id == id).map(|f| f.index)
+    };
+    let unified = battery?;
+    let battery_feature = if unified { super::hidpp::UNIFIED_BATTERY } else { super::hidpp::BATTERY_STATUS };
+    if index_of(battery_feature) == Some(r[2]) {
+        // The same fields as the reply to a reading (see Channel::read_battery).
+        let charging = if unified { matches!(r[6], 1..=3) } else { matches!(r[6], 1..=4) };
+        return Some(BatteryEvent::Level(r[4].min(100), charging));
+    }
+    // WirelessDeviceStatus: status 1 means the device has just (re)connected.
+    if index_of(super::hidpp::WIRELESS_DEVICE_STATUS) == Some(r[2]) && r[4] == 1 {
+        return Some(BatteryEvent::Woke);
+    }
+    None
+}
+
 fn is_keyboard(p: &Option<DeviceProbe>) -> bool {
     p.as_ref().is_some_and(|p| p.device_type.as_deref() == Some("キーボード"))
 }
@@ -312,6 +348,7 @@ pub fn spawn(notify: impl Fn() + Send + 'static) -> (Sender<Cmd>, Arc<Mutex<Shar
                 guard_config_rev: String::new(),
                 clock: Instant::now(),
                 battery_at: Instant::now(),
+                battery_read_at: Instant::now(),
             }
             .run(rx)
         })
@@ -344,8 +381,10 @@ struct Worker {
     macro_profile: Option<String>,
     guard_config_rev: String,
     clock: Instant,
-    /// Next battery reading.
+    /// Next look at receivers without a device (once a minute).
     battery_at: Instant,
+    /// Next battery reading asked for (events bring the rest).
+    battery_read_at: Instant,
 }
 
 impl Worker {
@@ -446,6 +485,7 @@ impl Worker {
                     if rescan {
                         self.rescan();
                         self.battery_at = Instant::now();
+                        self.battery_read_at = Instant::now();
                     }
                     if rescan || self.desired.is_some() {
                         self.apply();
@@ -471,7 +511,9 @@ impl Worker {
             if self.devs.iter().any(|d| d.gkey_enabled) {
                 self.poll_gkeys();
             }
+            self.watch_battery_events();
             if Instant::now() >= self.battery_at {
+                self.battery_at = Instant::now() + Duration::from_secs(60);
                 // A receiver that had no device at the last scan: the mouse may have woken up
                 // or moved from its cable to the receiver, which brings no USB change.
                 if !self.suspended()
@@ -480,7 +522,10 @@ impl Worker {
                     self.log("レシーバーの先の機器が応答したので、機器を調べ直します".into());
                     self.rescan();
                     self.apply();
+                    self.battery_read_at = Instant::now();
                 }
+            }
+            if Instant::now() >= self.battery_read_at {
                 self.read_batteries();
             }
         }
@@ -1230,10 +1275,63 @@ impl Worker {
         (self.notify)();
     }
 
+    /// Take the battery and wake-up events of devices whose G keys are not being watched (those
+    /// are taken in poll_gkeys). Only reports already arrived are read; nothing is sent.
+    fn watch_battery_events(&mut self) {
+        if self.suspended() {
+            return;
+        }
+        let mut events = vec![];
+        for d in self.devs.iter().filter(|d| !d.protected && !d.gkey_enabled && d.battery.is_some()) {
+            let Some(o) = &d.opened else { continue };
+            for _ in 0..16 {
+                let Ok(Some(r)) = o.ch.next_notification(0) else { break };
+                if let Some(ev) = battery_event(d.probe.as_ref(), d.battery, o.devidx, &r) {
+                    events.push((d.unit(), d.name(), d.usb.is_receiver.then(|| d.usb.key.clone()), ev));
+                }
+            }
+        }
+        for (unit, name, via, ev) in events {
+            self.on_battery_event(unit, name, via, ev);
+        }
+    }
+
+    fn on_battery_event(&mut self, unit: String, name: String, via: Option<String>, ev: BatteryEvent) {
+        match ev {
+            // Give the device a moment after waking before asking.
+            BatteryEvent::Woke => {
+                self.log(format!("{}：起きたので電池を読みます", name));
+                self.battery_read_at = self.battery_read_at.min(Instant::now() + Duration::from_millis(500));
+            }
+            BatteryEvent::Level(percent, charging) => {
+                let unit_name = name.clone();
+                let b = crate::status::Battery { unit_id: unit.clone(), name, percent, charging, stale: false, via };
+                let changed = match self.shared.lock() {
+                    Ok(mut s) => match s.batteries.iter_mut().find(|x| x.unit_id == unit) {
+                        Some(x) if *x == b => false,
+                        Some(x) => {
+                            *x = b;
+                            true
+                        }
+                        None => {
+                            s.batteries.push(b);
+                            true
+                        }
+                    },
+                    Err(_) => false,
+                };
+                if changed {
+                    self.log(format!("{}：電池 {} %{}（機器からの知らせ）", unit_name, percent, if charging { "・充電中" } else { "" }));
+                    (self.notify)();
+                }
+            }
+        }
+    }
+
     /// Read the battery of wireless devices (read-only; skipped for protected devices and
     /// while writes are suspended for G HUB). A failed read keeps the last value, marked stale.
     fn read_batteries(&mut self) {
-        self.battery_at = Instant::now() + Duration::from_secs(60);
+        self.battery_read_at = Instant::now() + BATTERY_POLL;
         if self.suspended() {
             return;
         }
@@ -1244,7 +1342,11 @@ impl Worker {
             let unit = d.unit();
             let name = d.name();
             let read = match d.ensure_open() {
-                Ok(o) => o.ch.read_battery(o.devidx, unified).map_err(|e| e.to_string()),
+                // A time-out at the last reading (the device slept) is long over by now.
+                Ok(o) => {
+                    o.ch.resync(o.devidx);
+                    o.ch.read_battery(o.devidx, unified).map_err(|e| e.to_string())
+                }
                 Err(e) => Err(e.to_string()),
             };
             match read {
@@ -1256,8 +1358,8 @@ impl Worker {
                     stale: false,
                     via: d.usb.is_receiver.then(|| d.usb.key.clone()),
                 }),
-                // Keep the handle and G-key state: a sleeping mouse is not a broken device, and
-                // a reconnect rescans anyway.
+                // Keep the handle: a sleeping mouse is not a broken device, and the handle is
+                // where its wake-up event arrives.
                 Err(_) => {
                     if let Some(prev) = old.iter().find(|b| b.unit_id == unit) {
                         out.push(crate::status::Battery { stale: true, ..prev.clone() });
@@ -1306,6 +1408,7 @@ impl Worker {
         let Some(desired) = self.desired.clone() else { return };
         let mut fire: Vec<(String, String, Action, String)> = vec![];
         let mut broken = vec![];
+        let mut battery_events = vec![];
         for (i, d) in self.devs.iter_mut().enumerate().filter(|(_, d)| d.gkey_enabled) {
             let Some(o) = &d.opened else { continue };
             for _ in 0..8 {
@@ -1320,6 +1423,9 @@ impl Worker {
                 // A device event: our device index, the GKEY feature, function 0 and software
                 // ID 0. Replies to other software (non-zero software ID) are ignored.
                 if r.len() < 8 || r[0] != 0x11 || r[1] != o.devidx || r[2] != d.gkey_index || r[3] != 0x00 {
+                    if let Some(ev) = battery_event(d.probe.as_ref(), d.battery, o.devidx, &r) {
+                        battery_events.push((d.unit(), d.name(), d.usb.is_receiver.then(|| d.usb.key.clone()), ev));
+                    }
                     continue;
                 }
                 let mask = u32::from_le_bytes([r[4], r[5], r[6], r[7]]);
@@ -1383,6 +1489,9 @@ impl Worker {
         }
         // A keyboard that stopped answering is reset first, so none of its held keys can
         // complete below.
+        for (unit, name, via, ev) in battery_events {
+            self.on_battery_event(unit, name, via, ev);
+        }
         broken.dedup();
         for i in broken {
             let name = self.devs[i].name();
@@ -1792,6 +1901,38 @@ fn enable_gkeys(d: &mut Dev, slot: Option<u16>) -> anyhow::Result<()> {
     d.gkey_enabled = true;
     d.gkey_mask = 0;
     Ok(())
+}
+
+#[cfg(test)]
+mod battery_event_tests {
+    use super::*;
+    use crate::win::hidpp::FeatureEntry;
+
+    fn probe() -> DeviceProbe {
+        let f = |index: u8, id: &str| FeatureEntry { index, id: id.into(), name: "", version: 0, flags: vec![] };
+        DeviceProbe { features: vec![f(4, "0x1D4B"), f(6, "0x1004")], ..Default::default() }
+    }
+
+    #[test]
+    fn reads_level_and_wake_events() {
+        let p = probe();
+        let level = [0x11, 1, 6, 0x00, 85, 4, 1, 0];
+        assert!(matches!(battery_event(Some(&p), Some(true), 1, &level), Some(BatteryEvent::Level(85, true))));
+        let woke = [0x11, 1, 4, 0x00, 1, 0, 0, 0];
+        assert!(matches!(battery_event(Some(&p), Some(true), 1, &woke), Some(BatteryEvent::Woke)));
+    }
+
+    #[test]
+    fn ignores_other_reports() {
+        let p = probe();
+        // Another device index, a reply (software ID set), another function, a status other than reconnect.
+        for r in [[0x11, 2, 6, 0x00, 85, 4, 0, 0], [0x11, 1, 6, 0x01, 85, 4, 0, 0], [0x11, 1, 6, 0x10, 85, 4, 0, 0], [0x11, 1, 4, 0x00, 0, 0, 0, 0]] {
+            assert!(battery_event(Some(&p), Some(true), 1, &r).is_none());
+        }
+        // A short report, and a device without a battery feature.
+        assert!(battery_event(Some(&p), Some(true), 1, &[0x10, 1, 0x41, 0, 0, 0, 0]).is_none());
+        assert!(battery_event(Some(&p), None, 1, &[0x11, 1, 6, 0x00, 85, 4, 0, 0]).is_none());
+    }
 }
 
 #[cfg(test)]

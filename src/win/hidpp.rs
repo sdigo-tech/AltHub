@@ -32,6 +32,7 @@ pub const DEVICE_INFO: u16 = 0x0003;
 pub const DEVICE_NAME: u16 = 0x0005;
 pub const BATTERY_STATUS: u16 = 0x1000;
 pub const UNIFIED_BATTERY: u16 = 0x1004;
+pub const WIRELESS_DEVICE_STATUS: u16 = 0x1D4B;
 pub const ADJUSTABLE_DPI: u16 = 0x2201;
 pub const REPORT_RATE: u16 = 0x8060;
 pub const ONBOARD_PROFILES: u16 = 0x8100;
@@ -324,6 +325,26 @@ impl Channel {
         let mut buf = [0u8; 64];
         let n = self.dev.read_timeout(&mut buf, timeout_ms).map_err(|e| CallError::Io(e.to_string()))?;
         Ok(if n >= 4 { Some(buf[..n].to_vec()) } else { None })
+    }
+
+    /// Allow requests to `devidx` again after a time-out. Call it only once a late reply can no
+    /// longer come (the device was asleep, or a minute has passed): what is queued is read
+    /// first, keeping device events, so no old reply is taken for a later request.
+    pub fn resync(&self, devidx: u8) {
+        if !self.out_of_sync.borrow().contains(&devidx) {
+            return;
+        }
+        let Ok(_guard) = TransactionLock::acquire() else { return };
+        let mut junk = [0u8; 64];
+        while let Ok(n) = self.dev.read_timeout(&mut junk, 0) {
+            if n == 0 {
+                break;
+            }
+            if n >= 4 && junk[3] & 0x0F != swid() {
+                self.stash(&junk[..n]);
+            }
+        }
+        self.out_of_sync.borrow_mut().remove(&devidx);
     }
 
     fn stash(&self, report: &[u8]) {
