@@ -1,4 +1,5 @@
-//! Windows-specific parts. Everything here is read-only towards devices.
+//! Windows-specific parts. Device writes go only through hidpp::Channel::write_call
+//! (an allowed list of calls, after authorize_writes).
 
 pub mod actions;
 pub mod analog;

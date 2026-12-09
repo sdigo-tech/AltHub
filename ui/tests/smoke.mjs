@@ -80,6 +80,14 @@ const answer = (cmd, args) => {
     case "analog": return { travel: 25, layout: 10, files: [{ id: 7, kind: "作動点", keys: [[1, 13], [2, 13], [3, 15], [0x57, 15]] }, { id: 4, kind: "ラピッドトリガーの感度", keys: [[1, 4]] }] };
     case "readSlot": if (args.slot !== 1) throw new Error("slot " + args.slot); return { hex: "AB12" };
     case "setLed": window.__led = args; return answer("onboard", {});
+    case "setDpi": {
+      // A profile keeps this slot on the PC: the resident's copy follows the write.
+      const p = cfg.profiles[0], before = String(rev); rev++;
+      const d = ((p.devices ||= {})["2C3D4E5F"] ||= {});
+      const prev = { [p.id]: d.stored ?? null }; d.stored = "CD34";
+      return { ...answer("onboard", {}), note: "PC に保存した「" + p.name + "」の中身も、マウスと同じ内容に書き換えました",
+        kept: { before, rev: String(rev), unit: "2C3D4E5F", hex: "CD34", ids: [p.id], names: [p.name], slot: d.onboard_slot, prev } };
+    }
     case "setButton": window.__btn = args; return answer("onboard", {});
     case "setButtonMacro": window.__obMacro = args; return answer("onboard", {});
     case "adminState": return { task: !!window.__adminTask, startup: window.__startup !== false || !!window.__adminTask, running: true, elevated: !!window.__adminTask, possible: true };
@@ -95,6 +103,8 @@ const answer = (cmd, args) => {
       if (/nope/i.test(args.keys)) throw new Error("「Nope」というキーは分かりません");
       return { name: "Ctrl+W", steps: ["Ctrl を押す", "W を押す", "W を離す", "Ctrl を離す"] };
     }
+    case "checkUpdate": (window.__updForce ||= []).push(!!args.force); return { current: "1.0.1", latest: "1.0.2", newer: true, at: 0 };
+    case "openReleases": return true;
     default: throw new Error("unknown " + cmd);
   }
 };
@@ -525,6 +535,10 @@ await page.click('[data-lwrite="0"]'); await page.click('[data-lwrite="0"]');
 await page.waitForFunction(() => window.__led);
 check(JSON.stringify(await page.evaluate(() => window.__led.led)) === '{"type":"fixed","color":[255,128,0]}' && (await page.evaluate(() => window.__led.block)) === 0, "a light is written as its block and effect");
 check((await page.inputValue('select[data-lkind="1"]')) === "", "an effect the tool cannot edit is kept as is");
+// DPI written to a slot a profile keeps on the PC: the copy follows, and the settings can still be saved.
+await page.click("#dpiWrite"); await page.click("#dpiWrite");
+await page.waitForFunction(() => document.querySelector("#devMsg").textContent.includes("PC に保存した"));
+check(await page.evaluate(() => S.config.profiles[0].devices["2C3D4E5F"].stored === "CD34" && draft.profiles[0].devices["2C3D4E5F"].stored === "CD34"), "the page's settings follow the copy written with the DPI");
 
 // Press-to-find: a left click on the pad highlights the button bound to left click.
 await page.click("#findBtn");
@@ -648,6 +662,17 @@ await page2.waitForFunction(() => document.querySelector("#pName") && document.q
 check((await page2.textContent("#editor")).includes("D:\\Games\\Space Game\\space.exe"), "--add-app opens a draft profile with the app");
 check(!(await page2.isDisabled("#saveBtn")), "the draft is ready to save");
 
+// Opened from the tray's "check for updates": the diagnostics page, checking right away.
+const page3 = await browser.newPage();
+page3.on("pageerror", (e) => errors.push(e.message));
+await page3.setContent(html.replace("<script>", `<script>window.__startPage = "update";${mock}</script>
+<script>`));
+await page3.waitForFunction(() => !document.querySelector("#diag").hidden && /1\.0\.2/.test(document.querySelector("#updState").textContent));
+check(JSON.stringify(await page3.evaluate(() => window.__updForce)) === "[true]", "--page update opens the diagnostics and runs one forced check");
+
+check((await page.textContent("#updateNote")).includes("v1.0.2"), "a newer release is announced at the top");
+await page.click("#updOpen");
+check(await page.evaluate(() => window.__calls.includes("openReleases")), "the button opens the releases page");
 check(errors.length === 0, "no script errors" + (errors.length ? ": " + errors.join(" | ") : ""));
 await browser.close();
 console.log(failures ? `${failures} failed` : "all passed");

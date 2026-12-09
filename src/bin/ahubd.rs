@@ -43,6 +43,7 @@ const CMD_OFFICIAL: usize = 105;
 const CMD_RESUME: usize = 106;
 const CMD_SETTINGS: usize = 107;
 const CMD_PROMPT: usize = 108;
+const CMD_UPDATE: usize = 109;
 const CMD_PIN_BASE: usize = 1000;
 
 struct App {
@@ -142,8 +143,11 @@ fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
 
 fn log(msg: &str) {
     let dir = paths::log_dir();
-    let _ = std::fs::create_dir_all(&dir);
+    let _ = paths::create_dir(&dir);
     let path = dir.join("ahubd.log");
+    if paths::check_write(&path).is_err() || paths::check_write(&dir.join("ahubd.1.log")).is_err() {
+        return;
+    }
     if std::fs::metadata(&path).map(|m| m.len() > 1_000_000).unwrap_or(false) {
         let _ = std::fs::rename(&path, dir.join("ahubd.1.log"));
     }
@@ -224,14 +228,29 @@ fn load_config() -> (Config, Option<String>) {
 }
 
 fn main() {
+    // As administrator (the elevated task): no AHUB_HOME, no writes through links.
+    paths::set_admin(alt_hub::win::actions::elevated());
+    alt_hub::crash::install("ahubd");
     unsafe {
-        let _mutex = match CreateMutexW(None, true, w!("Local\\AltHub.ahubd")) {
-            Ok(m) => m,
-            Err(_) => return,
+        // After a crash the old resident may still be ending (it waits for the engine and any
+        // flash write, up to about 135 s): wait for it longer than that.
+        let after_crash = std::env::args().any(|a| a == "--after-crash");
+        let mut tries = if after_crash { 900 } else { 1 }; // 180 s: longer than its exit (≤ 135 s)
+        let _mutex = loop {
+            let m = match CreateMutexW(None, true, w!("Local\\AltHub.ahubd")) {
+                Ok(m) => m,
+                Err(_) => return,
+            };
+            if GetLastError() != ERROR_ALREADY_EXISTS {
+                break m;
+            }
+            let _ = windows::Win32::Foundation::CloseHandle(m);
+            tries -= 1;
+            if tries == 0 {
+                return; // already running
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
         };
-        if GetLastError() == ERROR_ALREADY_EXISTS {
-            return; // already running
-        }
         let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
         let started = Instant::now();
         let hinst = GetModuleHandleW(None).unwrap_or_default();
@@ -469,11 +488,21 @@ fn open_settings_for_app(path: &str) {
     }
 }
 
-/// Fail-safe on exit / logoff: let the engine hand diverted keys back (waits up to 2 s).
+/// Fail-safe on exit / logoff: let the engine hand diverted keys back. The engine takes the
+/// request after the step it is in, so a write to a device under way is finished first.
 fn shutdown_engine() {
     let (tx, rx) = std::sync::mpsc::channel();
     if with_app(|a| a.engine.send(engine::Cmd::Shutdown(tx))).is_some() {
-        let _ = rx.recv_timeout(std::time::Duration::from_secs(2));
+        // The engine answers after the step it is in (a device write finishes first).
+        if rx.recv_timeout(std::time::Duration::from_secs(15)).is_err() {
+            log("exit: the engine is still busy; waiting up to 60 s more");
+            let _ = rx.recv_timeout(std::time::Duration::from_secs(60));
+        }
+        // A write to a device's memory that is still running is never cut off by the exit.
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while alt_hub::win::onboard_dev::flash_writing() && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
         engine_update();
     }
 }
@@ -504,14 +533,44 @@ fn refresh_devices() {
     write_status();
 }
 
+/// The engine (or another thread, such as the one running key actions) stopped on a panic:
+/// start a new resident and end this one. Not again within two minutes of the last time, so a
+/// panic on every start does not loop.
+fn check_engine() {
+    static HANDLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let crashed = with_app(|a| a.engine_shared.lock().map(|s| s.crashed).unwrap_or(true)).unwrap_or(false);
+    if !(crashed || alt_hub::crash::panicked()) {
+        return;
+    }
+    // Once: the timer keeps calling while a message box is up.
+    if HANDLED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let stamp = paths::log_dir().join("crash-restart");
+    let recent = std::fs::metadata(&stamp)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|d| d < std::time::Duration::from_secs(120));
+    // Without the stamp a crash at every start would restart forever: then stop instead.
+    let stamped = !recent && paths::check_write(&stamp).is_ok() && std::fs::write(&stamp, b"").is_ok();
+    if !stamped {
+        log("engine stopped again soon after a restart, or the restart could not be recorded: not restarting (see crash.log)");
+        show_message("Alt Hub の内部でエラーが続いたため、止まりました。くわしくは設定フォルダーの logs\\crash.log にあります。");
+        unsafe { PostQuitMessage(0) };
+        return;
+    }
+    log("engine stopped (see crash.log): restarting the resident");
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = std::process::Command::new(exe).arg("--after-crash").spawn();
+    }
+    unsafe { PostQuitMessage(0) };
+}
+
 fn check_ghub() {
-    let writers: Vec<String> = ghub::running_processes()
-        .into_iter()
-        .map(|(_, n)| n)
-        .filter(|n| ghub::WRITER_PROCESSES.contains(&n.to_lowercase().as_str()))
-        .collect::<std::collections::BTreeSet<_>>()
-        .into_iter()
-        .collect();
+    check_engine();
+    // A process list that cannot be read is not "no G HUB": writes stay stopped until it can.
+    let writers: Vec<String> = ghub::writers_checked().unwrap_or_else(|_| vec!["（プログラムの一覧を読めません）".into()]);
     let changed = with_app(|app| {
         if app.ghub_writers != writers {
             log(&format!("G HUB writers: {:?}", writers));
@@ -565,8 +624,11 @@ fn write_status() {
         return;
     };
     let path = paths::status_file();
-    let _ = std::fs::create_dir_all(paths::home());
+    let _ = paths::create_dir(&paths::home());
     let tmp = path.with_extension("json.tmp");
+    if paths::check_write(&tmp).is_err() || paths::check_write(&path).is_err() {
+        return;
+    }
     if let Ok(text) = serde_json::to_string_pretty(&s) {
         if std::fs::write(&tmp, text).is_ok() {
             let _ = std::fs::rename(&tmp, &path);
@@ -793,6 +855,7 @@ fn show_menu(hwnd: HWND) {
         } else {
             add(MF_STRING, CMD_OFFICIAL, "Alt Hub を止めて G HUB を使う");
         }
+        add(MF_STRING, CMD_UPDATE, "アップデートを確認");
         add(MF_STRING, CMD_QUIT, "Alt Hub を終了");
         let mut pt = POINT::default();
         let _ = GetCursorPos(&mut pt);
@@ -822,6 +885,17 @@ fn handle_command(cmd: usize, profiles: &[(String, String)]) {
         CMD_PROMPT => {
             if let Some(p) = unregistered_last_app() {
                 open_settings_for_app(&p);
+            }
+        }
+        CMD_UPDATE => {
+            // The settings window asks GitHub; the resident itself never goes online.
+            if let Ok(exe) = std::env::current_exe() {
+                let ui = settings_program(&exe);
+                if !ui.exists() {
+                    log("ahub-ui.exe が見つかりません");
+                } else if let Err(e) = alt_hub::win::actions::run(&ui.to_string_lossy(), Some("--page update")) {
+                    log(&format!("settings window: {:#}", e));
+                }
             }
         }
         CMD_SETTINGS => {

@@ -21,6 +21,7 @@ The settings window is in Japanese only for now.
 - **Lighting**: fixed color, breathing, color cycle, wave, ripple or off, and colors for individual keys.
 - **Magnetic-switch keyboards**: actuation point and Rapid Trigger, for all keys or key by key.
 - **Battery**: shows the battery level of wireless devices in the tray or on the desktop.
+- **Update check**: when the settings open, checks once a day whether a new version is out and says so at the top. Nothing is downloaded or installed automatically.
 
 | Key assignments | G keys |
 | --- | --- |
@@ -62,7 +63,7 @@ After installing:
 3. Set key assignments, G keys, lighting and so on in the profile, then press "保存" (Save). The changes apply right away.
 4. Under "機器" (Devices), write mouse buttons, DPI and macros to the mouse itself.
 
-To make key assignments reach games that run as administrator, turn on "常駐を管理者として動かす" (Run as administrator) in "全体の設定" (Global settings). For safety, macros and one-shot actions reach an app running as administrator only if you add it to "マクロを送ってよい管理者のアプリ" (Administrator apps that may receive macros) on the same screen. Macros stored in the mouse reach them without this.
+To make key assignments reach games that run as administrator, turn on "常駐を管理者として動かす" (Run as administrator) in "全体の設定" (Global settings). For safety, assignments that send a key combination (such as Win+R), macros and one-shot actions reach an app running as administrator only if you add it to "マクロを送ってよい管理者のアプリ" (Administrator apps that may receive macros) on the same screen. Single-key swaps and macros stored in the mouse reach them without this.
 
 ## Safety
 

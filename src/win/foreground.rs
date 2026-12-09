@@ -250,7 +250,11 @@ pub fn input_refused_in_front() -> bool {
         GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid));
         pid
     };
-    if pid == 0 || !is_elevated(pid).unwrap_or(true) {
+    // Nothing in front (mid-switch): where the input lands is not known, so it is refused.
+    if pid == 0 {
+        return true;
+    }
+    if !is_elevated(pid).unwrap_or(true) {
         return false;
     }
     let Ok(path) = image_path(pid) else { return true };

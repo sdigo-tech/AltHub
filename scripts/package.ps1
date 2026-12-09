@@ -26,6 +26,8 @@ $latin1 = [System.Text.Encoding]::GetEncoding(28591)
 $needles = @($env:USERNAME, $env:USERPROFILE, $root) | Where-Object { $_ }
 foreach ($n in $names) {
   $hay = $latin1.GetString([System.IO.File]::ReadAllBytes((Join-Path $bin $n)))
+  # The public repository's address (update check) is meant to be there; nothing else may.
+  $hay = [regex]::Replace($hay, "github\.com/(repos/)?sdigo-tech/AltHub/", "", "IgnoreCase")
   foreach ($needle in $needles) {
     # The name as UTF-8 and as UTF-16, compared without case.
     foreach ($enc in @([System.Text.Encoding]::UTF8, [System.Text.Encoding]::Unicode)) {

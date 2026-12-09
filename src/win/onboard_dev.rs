@@ -97,14 +97,21 @@ pub fn open(selector: &str) -> Result<Opened> {
 
 /// Onboard profile formats whose layout we verified (libratbag formats 1–3; G502 HERO = 2).
 /// Other formats are shown but never written.
-pub const WRITABLE_FORMATS: &[u8] = &[1, 2, 3];
-/// Format 4 (G813/G815 keyboards): same sector layout and CRC for the key slots at 0x20 (read
-/// from a G813: G1–G5 hold the keys set there, the CRC matches), so keyboards may write it.
-pub const KEYBOARD_FORMATS: &[u8] = &[4];
+/// Formats 1–5 share one sector layout: libratbag reads and writes them all with the same
+/// structure (src/hidpp20.c, union hidpp20_internal_profile; format 4 is named after the G915,
+/// 5 after the G502 X). Seen here: 2 (G502 HERO), 3 (G502 X LIGHTSPEED), 4 (G813 keyboard,
+/// G703 HERO mouse). Only the bytes of the edited buttons and DPI are changed, the rest of the
+/// sector is kept, and every write is read back.
+pub const WRITABLE_FORMATS: &[u8] = &[1, 2, 3, 4, 5];
 
-pub fn format_writable(inf: &Info, kind: Option<&str>) -> bool {
-    inf.memory_model == 1
-        && (WRITABLE_FORMATS.contains(&inf.profile_format) || kind == Some("キーボード") && KEYBOARD_FORMATS.contains(&inf.profile_format))
+pub fn format_writable(inf: &Info, _kind: Option<&str>) -> bool {
+    inf.memory_model == 1 && WRITABLE_FORMATS.contains(&inf.profile_format)
+}
+
+/// Format 4 or 5 on anything but a mouse (G813/G815 keyboards): only the G-key slots were
+/// checked on a device, so only those are written (no DPI, lighting or whole-sector copies).
+pub fn g_keys_only(inf: &Info, kind: Option<&str>) -> bool {
+    matches!(inf.profile_format, 4 | 5) && kind != Some("マウス")
 }
 
 /// Why the onboard memory of this device must not be written, if so.
@@ -151,41 +158,19 @@ pub fn lock_device(o: &Opened) -> Result<DeviceLocks> {
     // A file lock works across Windows sessions and users (unlike a Local\ mutex). The
     // machine-wide folder is resolved through the known-folder API; if it cannot be found the
     // edit is refused rather than locking somewhere other editors would not look.
-    let dir = programdata()?.join("AltHub").join("locks");
+    let base = programdata()?;
+    let dir = base.join("AltHub").join("locks");
+    let lock = dir.join(format!("onboard-{}", o.unit_id()));
+    // Anyone may create folders in ProgramData: as administrator, never through a link.
+    crate::paths::check_below(&base, &lock)?;
     std::fs::create_dir_all(&dir)?;
-    let name = format!("onboard-{}", o.unit_id());
-    let shared = crate::config::FileLock::acquire(&dir.join(&name))?;
-    // Also take the lock older versions used (per user), so an old window still open during an
-    // upgrade cannot edit the same device at the same time.
-    let mut legacy = vec![];
-    // Earlier builds used: a per-user folder, and ProgramData under the pre-rename name
-    // ("MyGHub", the name before Alt Hub).
-    let env_dir = std::env::var_os("ProgramData")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("MyGHub")
-        .join("locks");
-    // Compare resolved locations (junctions, different spellings) against every lock we hold.
-    let resolve = |p: &std::path::Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
-    let mut held = vec![resolve(&dir)];
-    for d in [crate::paths::legacy_device_lock_dir(), env_dir] {
-        if std::fs::create_dir_all(&d).is_err() {
-            continue;
-        }
-        let real = resolve(&d);
-        if held.contains(&real) {
-            continue;
-        }
-        legacy.push((d.clone(), crate::config::FileLock::acquire(&d.join(&name))?));
-        held.push(real);
-    }
-    Ok(DeviceLocks { _shared: shared, _legacy: legacy.into_iter().map(|(_, l)| l).collect() })
+    crate::paths::check_below(&base, &lock)?;
+    Ok(DeviceLocks { _shared: crate::config::FileLock::acquire(&lock)? })
 }
 
-/// All device locks, released together.
+/// The device lock, released when dropped.
 pub struct DeviceLocks {
     _shared: crate::config::FileLock,
-    _legacy: Vec<crate::config::FileLock>,
 }
 
 fn programdata() -> Result<std::path::PathBuf> {
@@ -315,6 +300,9 @@ pub struct Dump {
     pub current_profile: u16,
     pub directory: SectorDump,
     pub profiles: Vec<SectorDump>,
+    /// Macro sectors the profiles' buttons point at (absent in older backups).
+    #[serde(default)]
+    pub macros: Vec<SectorDump>,
 }
 
 pub fn to_hex(b: &[u8]) -> String {
@@ -329,10 +317,26 @@ pub fn from_hex(s: &str) -> Result<Vec<u8>> {
 pub fn dump(o: &Opened) -> Result<Dump> {
     let inf = info(o)?;
     let dir = read_sector(o, 0, inf.sector_size)?;
+    let entries = onboard::parse_directory(&dir);
     let mut profiles = vec![];
-    for entry in onboard::parse_directory(&dir) {
+    let mut pages = vec![];
+    for entry in &entries {
         let data = read_sector(o, entry.sector, inf.sector_size)?;
+        if let Ok(p) = Profile::parse(&data) {
+            pages.extend(macro_pages(&p));
+        }
         profiles.push(SectorDump { sector: entry.sector, crc_ok: onboard::crc_ok(&data), hex: to_hex(&data) });
+    }
+    // The macros the buttons play, so a restore puts back what the buttons pointed at.
+    pages.sort();
+    pages.dedup();
+    let mut macros = vec![];
+    for page in pages {
+        if !is_macro_place(&inf, &entries, page) {
+            continue;
+        }
+        let data = read_sector(o, page, inf.sector_size)?;
+        macros.push(SectorDump { sector: page, crc_ok: true, hex: to_hex(&data) });
     }
     Ok(Dump {
         created_unix_ms: crate::status::unix_ms(),
@@ -345,50 +349,175 @@ pub fn dump(o: &Opened) -> Result<Dump> {
         directory: SectorDump { sector: 0, crc_ok: onboard::crc_ok(&dir), hex: to_hex(&dir) },
         info: inf,
         profiles,
+        macros,
     })
+}
+
+/// The sectors a profile's buttons play macros from.
+fn macro_pages(p: &Profile) -> Vec<u16> {
+    p.buttons
+        .iter()
+        .chain(p.alt_buttons.iter())
+        .filter_map(|b| match b {
+            onboard::Binding::Macro { page, .. } => Some(*page as u16),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A sector that may hold a macro: after the profiles, inside the memory, not a listed profile.
+fn is_macro_place(inf: &Info, dir: &[onboard::DirEntry], sector: u16) -> bool {
+    sector > inf.profile_count as u16 && sector < inf.sector_count as u16 && !dir.iter().any(|d| d.sector == sector)
+}
+
+/// Macro sectors this program wrote, per unit (`~/.alt-hub/onboard-macros.json`). Only these
+/// are ever written again once no button points at them; a sector someone else wrote is left
+/// alone unless it is erased.
+fn written_macros_path() -> std::path::PathBuf {
+    crate::paths::home().join("onboard-macros.json")
+}
+
+pub fn written_macros(unit: &str) -> Vec<u16> {
+    let Ok(text) = std::fs::read_to_string(written_macros_path()) else { return vec![] };
+    let map: std::collections::BTreeMap<String, Vec<u16>> = serde_json::from_str(&text).unwrap_or_default();
+    map.get(unit).cloned().unwrap_or_default()
+}
+
+fn note_written_macro(unit: &str, sector: u16) -> Result<()> {
+    let path = written_macros_path();
+    // The UI and the command line may record for two devices at once: one at a time.
+    let _lock = crate::config::FileLock::acquire(&path)?;
+    let mut map: std::collections::BTreeMap<String, Vec<u16>> =
+        std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let list = map.entry(unit.to_string()).or_default();
+    if !list.contains(&sector) {
+        list.push(sector);
+        list.sort();
+    }
+    let tmp = path.with_extension("json.tmp");
+    crate::paths::check_write(&tmp)?;
+    crate::paths::check_write(&path)?;
+    std::fs::write(&tmp, serde_json::to_string_pretty(&map)? + "
+")?;
+    std::fs::rename(&tmp, &path)?;
+    Ok(())
 }
 
 /// Save a dump under `~/.alt-hub/backups` and return its path.
 pub fn save_dump(d: &Dump) -> Result<std::path::PathBuf> {
     let dir = crate::paths::home().join("backups");
-    std::fs::create_dir_all(&dir)?;
+    crate::paths::create_dir(&dir)?;
     let path = dir.join(format!("{}-{}.json", d.unit_id, d.created_unix_ms));
+    crate::paths::check_write(&path)?;
     std::fs::write(&path, serde_json::to_string_pretty(d)? + "\n")?;
+    prune_backups(&dir, &d.unit_id);
     Ok(path)
 }
 
-/// Write one user profile sector and verify by reading it back.
-/// Refuses ROM sectors, sectors not listed in the directory, and data that does not parse.
-/// A sector a new macro may go to: after the profiles, not listed in the directory, not used
-/// by any profile's button, and erased (all 0xFF: flash only turns 1s into 0s, so a macro is
-/// written into erased space only).
-pub fn free_macro_sector(o: &Opened, inf: &Info) -> Result<Option<u16>> {
+/// Backups kept per device: the oldest one (what the device had before Alt Hub first wrote to
+/// it) and the newest ones, this many in all.
+const BACKUPS_KEPT: usize = 50;
+
+fn prune_backups(dir: &std::path::Path, unit: &str) {
+    if unit.is_empty() {
+        return;
+    }
+    let prefix = format!("{}-", unit);
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    // Named <unit>-<unix ms>.json: the number sorts them by time.
+    let mut list: Vec<(u128, std::path::PathBuf)> = rd
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            let ms = name.strip_prefix(&prefix)?.strip_suffix(".json")?.parse::<u128>().ok()?;
+            Some((ms, e.path()))
+        })
+        .collect();
+    if list.len() <= BACKUPS_KEPT {
+        return;
+    }
+    list.sort();
+    let extra = list.len() - BACKUPS_KEPT;
+    // Keep the oldest; remove the ones after it.
+    for (_, p) in list.iter().skip(1).take(extra) {
+        if crate::paths::check_write(p).is_ok() {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
+/// Places a new macro may go to, best first: sectors this program wrote earlier that no button
+/// points at any more (so editing a macro does not use up the memory), then erased sectors
+/// (all 0xFF) that nothing uses. Never a listed profile, never a sector a button points at.
+pub fn macro_sector_candidates(o: &Opened, inf: &Info) -> Result<Vec<u16>> {
     let dir = read_directory(o, inf)?;
-    let mut used: Vec<u16> = dir.iter().map(|d| d.sector).collect();
+    let mut used: Vec<u16> = vec![];
     for d in &dir {
-        if let Ok(p) = Profile::parse(&read_sector(o, d.sector, inf.sector_size)?) {
-            for b in p.buttons.iter().chain(p.alt_buttons.iter()) {
-                if let onboard::Binding::Macro { page, .. } = b {
-                    used.push(*page as u16);
+        let data = read_sector(o, d.sector, inf.sector_size)?;
+        match Profile::parse(&data) {
+            Ok(p) => used.extend(macro_pages(&p)),
+            // A profile we cannot read may point anywhere: reuse nothing, take erased space only.
+            Err(_) => used.extend(written_macros(&o.unit_id())),
+        }
+    }
+    // Profiles kept on the PC are written back into a slot later, macro pages and all: the pages
+    // they point at stay reserved. If the settings cannot be read, nothing is reused.
+    match crate::config::load(&crate::paths::config_file()) {
+        Ok(cfg) => {
+            for p in &cfg.config.profiles {
+                let Some(hex) = p.devices.get(&o.unit_id()).and_then(|d| d.stored.as_deref()) else { continue };
+                match crate::onboard::from_hex(hex).map_err(|_| ()).and_then(|b| Profile::parse(&b).map_err(|_| ())) {
+                    Ok(p) => used.extend(macro_pages(&p)),
+                    Err(_) => used.extend(written_macros(&o.unit_id())),
                 }
             }
         }
+        Err(_) => used.extend(written_macros(&o.unit_id())),
     }
-    let first = inf.profile_count as u16 + 1;
-    for s in first..inf.sector_count as u16 {
-        if s == 0 || used.contains(&s) {
+    let mut out: Vec<u16> =
+        written_macros(&o.unit_id()).into_iter().filter(|s| is_macro_place(inf, &dir, *s) && !used.contains(s)).collect();
+    let reused = out.len();
+    for s in inf.profile_count as u16 + 1..inf.sector_count as u16 {
+        if !is_macro_place(inf, &dir, s) || used.contains(&s) || out.contains(&s) {
             continue;
         }
         if read_sector(o, s, inf.sector_size)?.iter().all(|b| *b == 0xFF) {
-            return Ok(Some(s));
+            out.push(s);
         }
     }
-    Ok(None)
+    // With erased space, at most two reused places come first, so a caller trying three
+    // always reaches it (a reused sector may refuse new bytes).
+    if out.len() > reused && reused > 2 {
+        out.drain(2..reused);
+    }
+    Ok(out)
 }
 
 /// Write a macro sector (no CRC, as G HUB does). The device answers the end of the write with
 /// error 0x04 (no valid CRC) but keeps the bytes, so the sector is read back to be sure.
+static FLASH_WRITES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Counts a write to the device's memory while it runs (an exit waits for it).
+struct FlashWrite;
+impl FlashWrite {
+    fn start() -> Self {
+        FLASH_WRITES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        FlashWrite
+    }
+}
+impl Drop for FlashWrite {
+    fn drop(&mut self) {
+        FLASH_WRITES.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Whether this process is writing a device's memory right now.
+pub fn flash_writing() -> bool {
+    FLASH_WRITES.load(std::sync::atomic::Ordering::SeqCst) > 0
+}
+
 pub fn write_macro_sector(o: &Opened, sector: u16, data: &[u8]) -> Result<()> {
+    let _w = FlashWrite::start();
     let inf = info(o)?;
     if let Some(why) = write_blocker(o, &inf) {
         bail!(why);
@@ -417,9 +546,14 @@ pub fn write_macro_sector(o: &Opened, sector: u16, data: &[u8]) -> Result<()> {
     if back != data {
         return Err(failed(anyhow!("マクロを書き込んだあと、読み戻した中身が一致しません。セクター 0x{:04X}", sector)));
     }
+    // Recorded even if a later step fails, so the sector can be used again. A record that
+    // cannot be saved does not undo the write (the sector is just not reused later).
+    let _ = note_written_macro(&o.unit_id(), sector);
     Ok(())
 }
 
+/// Write one user profile sector and verify by reading it back.
+/// Refuses ROM sectors, sectors not listed in the directory, and data that does not parse.
 pub fn write_profile_sector(o: &Opened, sector: u16, data: &[u8]) -> Result<()> {
     write_sector_checked(o, sector, data, false)
 }
@@ -427,6 +561,7 @@ pub fn write_profile_sector(o: &Opened, sector: u16, data: &[u8]) -> Result<()> 
 /// Like [`write_profile_sector`], but with `repair` the current contents may be corrupt
 /// (used by restore: a validated backup may replace a sector damaged by an interrupted write).
 fn write_sector_checked(o: &Opened, sector: u16, data: &[u8], repair: bool) -> Result<()> {
+    let _w = FlashWrite::start();
     let inf = info(o)?;
     if let Some(why) = write_blocker(o, &inf) {
         bail!(why);
@@ -492,7 +627,7 @@ pub fn stored_writable(o: &Opened, inf: &Info) -> Option<String> {
     if let Some(why) = write_blocker(o, inf) {
         return Some(why);
     }
-    if inf.profile_format == 4 {
+    if g_keys_only(inf, o.probe.device_type.as_deref()) {
         return Some("形式 4 のこの機器には、本体プロファイルを丸ごと書き込みません".into());
     }
     None
@@ -505,6 +640,16 @@ static BACKED_UP: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new
 /// Before replacing contents that no PC profile keeps (`kept` says whether one does), every
 /// slot is backed up (once per distinct contents). A slot left corrupt by an interrupted write
 /// is repaired from the copy. Returns whether it wrote.
+/// What onboard slot `slot` (1-based) holds now.
+pub fn slot_contents(o: &Opened, slot: u16) -> Result<Vec<u8>> {
+    let inf = info(o)?;
+    let entry = read_directory(o, &inf)?
+        .get((slot as usize).wrapping_sub(1))
+        .cloned()
+        .ok_or_else(|| anyhow!("本体プロファイル {} はありません", slot))?;
+    read_sector(o, entry.sector, inf.sector_size)
+}
+
 pub fn put_stored_profile(o: &Opened, slot: u16, data: &[u8], kept: impl Fn(&[u8]) -> bool) -> Result<bool> {
     let inf = info(o)?;
     // A device that cannot be reached is retried; a format we do not write is not.
@@ -525,7 +670,7 @@ pub fn put_stored_profile(o: &Opened, slot: u16, data: &[u8], kept: impl Fn(&[u8
     if before == data {
         return Ok(false); // already there: the slot is just selected (also on format 4)
     }
-    if inf.profile_format == 4 {
+    if g_keys_only(&inf, o.probe.device_type.as_deref()) {
         return Err(Settled("形式 4 のこの機器には、本体プロファイルを丸ごと書き込みません".into()).into());
     }
     if !kept(&before) {
@@ -577,9 +722,38 @@ pub fn set_current_profile(o: &Opened, number: u16) -> Result<()> {
     Ok(())
 }
 
-/// Write back every user sector from a dump (only for the same unit).
-/// Every entry is checked before the first write, so a bad backup changes nothing.
-pub fn restore(o: &Opened, d: &Dump) -> Result<usize> {
+/// What a restore wrote back.
+pub struct Restored {
+    pub profiles: usize,
+    pub macros: usize,
+    /// Profile sectors left as they are: already damaged when the backup was taken.
+    pub skipped: Vec<u16>,
+    /// The backup is older than macro sectors in backups: macros were not put back.
+    pub no_macros: bool,
+}
+
+impl Restored {
+    /// A sentence about what was not put back, if anything.
+    pub fn note(&self) -> Option<String> {
+        let mut parts = vec![];
+        if !self.skipped.is_empty() {
+            let list: Vec<String> = self.skipped.iter().map(|s| format!("0x{:04X}", s)).collect();
+            parts.push(format!("バックアップの時点で壊れていたセクター {} は戻していません", list.join("・")));
+        }
+        if self.no_macros {
+            parts.push("古い形式のバックアップなので、マウスに保存したマクロの中身は戻していません".to_string());
+        }
+        (!parts.is_empty()).then(|| parts.join("。"))
+    }
+}
+
+/// Write back the user sectors of a dump (only for the same unit): the macros its buttons
+/// point at first, then the profiles. Every entry is checked before the first write, so a bad
+/// backup changes nothing. A profile sector that was already damaged in the backup (CRC) is
+/// skipped, so the good ones can still be put back.
+/// `follows_copies`: the caller writes the restored contents into the PC copies of the
+/// restored slots afterwards (the settings window does; the command line does not).
+pub fn restore(o: &Opened, d: &Dump, follows_copies: bool) -> Result<Restored> {
     if d.unit_id.is_empty() || d.unit_id != o.unit_id() || d.usb_pid != o.usb.pid {
         bail!("バックアップは別の機器のものです：{} / PID {:04X}", d.unit_id, d.usb_pid);
     }
@@ -589,6 +763,8 @@ pub fn restore(o: &Opened, d: &Dump) -> Result<usize> {
     }
     let listed = read_directory(o, &inf)?;
     let mut plan = vec![];
+    let mut skipped = vec![];
+    let mut pages = vec![];
     for p in &d.profiles {
         if p.sector == 0 || p.sector >= ROM_SECTOR_BASE {
             continue;
@@ -600,11 +776,92 @@ pub fn restore(o: &Opened, d: &Dump) -> Result<usize> {
         if data.len() != inf.sector_size as usize {
             bail!("バックアップのセクター 0x{:04X} の大きさが違います。戻しません", p.sector);
         }
-        Profile::parse(&data).map_err(|m| anyhow!("バックアップのセクター 0x{:04X}：{}", p.sector, m))?;
+        let parsed = match Profile::parse(&data) {
+            Ok(x) => x,
+            Err(_) if !p.crc_ok => {
+                skipped.push(p.sector);
+                continue;
+            }
+            Err(m) => bail!("バックアップのセクター 0x{:04X}：{}", p.sector, m),
+        };
+        pages.extend(macro_pages(&parsed));
         plan.push((p.sector, data));
+    }
+    let mut macro_plan = vec![];
+    for m in &d.macros {
+        if !is_macro_place(&inf, &listed, m.sector) {
+            bail!("バックアップのマクロのセクター 0x{:04X} は、いまはマクロの置き場所ではありません。戻しません", m.sector);
+        }
+        let data = from_hex(&m.hex)?;
+        if data.len() != inf.sector_size as usize {
+            bail!("バックアップのマクロのセクター 0x{:04X} の大きさが違います。戻しません", m.sector);
+        }
+        // Only pages the restored buttons point at, each once.
+        if !pages.contains(&m.sector) || macro_plan.iter().any(|(s, _)| *s == m.sector) {
+            bail!("バックアップのマクロのセクター 0x{:04X} は、戻すプロファイルのどのボタンも使っていないか、同じものが 2 つ入っています。戻しません", m.sector);
+        }
+        macro_plan.push((m.sector, data));
+    }
+    // A backup with macros must have every page its buttons point at (an older backup without
+    // any is restored with a note instead).
+    if !d.macros.is_empty() {
+        // (Pages outside the macro area are not backed up and are left alone.)
+        if let Some(p) = pages.iter().find(|p| is_macro_place(&inf, &listed, **p) && !macro_plan.iter().any(|(s, _)| s == *p)) {
+            bail!("バックアップに、ボタンが使うマクロのセクター 0x{:04X} が入っていません。戻しません", p);
+        }
+    }
+    // A macro page a profile kept on the PC points at is written back with that profile: a
+    // different macro restored there would play under its buttons. Checked before any write.
+    let mut changed = vec![];
+    for (sector, data) in &macro_plan {
+        if read_sector(o, *sector, inf.sector_size)? != *data {
+            changed.push(*sector);
+        }
+    }
+    let cfg_file = crate::paths::config_file();
+    // Only a confirmed absence of both files means "no profiles kept on the PC".
+    let no_settings = !cfg_file.try_exists()? && !cfg_file.with_extension("json.bak").try_exists()?;
+    if !changed.is_empty() && !no_settings {
+        let cfg = crate::config::load(&cfg_file)
+            .map_err(|e| anyhow!("設定を読めないため、マクロを戻すと PC に保存したプロファイルと食い違うか確かめられません。戻しません（{:#}）", e))?;
+        for p in &cfg.config.profiles {
+            let Some(d) = p.devices.get(&o.unit_id()) else { continue };
+            let Some(hex) = d.stored.as_deref() else { continue };
+            let bytes = crate::onboard::from_hex(hex).ok();
+            // A copy the settings window replaces with the restored contents afterwards (same
+            // rule as there): the slot changes, and this is its only keeper or its copy is what
+            // the slot holds now.
+            let slot_sector = d.onboard_slot.and_then(|s| listed.get((s as usize).wrapping_sub(1))).map(|e| e.sector);
+            if let (true, Some(sec), Some(b)) = (follows_copies, slot_sector, &bytes) {
+                if let Some((_, new)) = plan.iter().find(|(s, _)| *s == sec) {
+                    let cur = read_sector(o, sec, inf.sector_size)?;
+                    let keepers = cfg.config.profiles.iter()
+                        .filter(|q| q.devices.get(&o.unit_id()).is_some_and(|e| e.stored.is_some() && e.onboard_slot == d.onboard_slot))
+                        .count();
+                    if *new != cur && (cur == *b || keepers == 1) {
+                        continue;
+                    }
+                }
+            }
+            let used = match bytes.and_then(|b| Profile::parse(&b).ok()) {
+                Some(kept) => macro_pages(&kept),
+                None => changed.clone(), // unreadable: it may point anywhere
+            };
+            if let Some(s) = changed.iter().find(|s| used.contains(s)) {
+                bail!("マクロのセクター 0x{:04X} は、PC に保存したプロファイル「{}」のボタンも使っています。別のマクロを戻すとそのボタンの動きが変わるため、戻しません", s, p.name);
+            }
+        }
+    }
+    let mut macros = 0;
+    for (sector, data) in &macro_plan {
+        // Unchanged macros are not written again.
+        if changed.contains(sector) {
+            write_macro_sector(o, *sector, data)?;
+            macros += 1;
+        }
     }
     for (sector, data) in &plan {
         write_sector_checked(o, *sector, data, true)?;
     }
-    Ok(plan.len())
+    Ok(Restored { profiles: plan.len(), macros, skipped, no_macros: d.macros.is_empty() && pages.iter().any(|p| is_macro_place(&inf, &listed, *p)) })
 }

@@ -214,12 +214,46 @@ fn current_user() -> String {
 /// Copy the resident from `src` into Program Files and register the task there. Must run as
 /// administrator (the `ahub admin-apply on` step behind the prompt). The definition is built
 /// here, in the elevated process, not read from a file others could change.
-pub fn install_admin(src: &Path) -> Result<()> {
+/// The command-line tool, also kept in the administrator folder: later steps behind the
+/// administrator prompt (turning the mode off, the allowed apps) run this copy, which only an
+/// administrator can change, instead of the one in the user's folder.
+pub const ADMIN_TOOL: &str = "ahub.exe";
+
+/// The program to run behind the administrator prompt: the administrator folder's copy when
+/// there is one, else `fallback`.
+pub fn elevation_program(fallback: &Path) -> std::path::PathBuf {
+    admin_dir().ok().map(|d| d.join(ADMIN_TOOL)).filter(|p| p.exists()).unwrap_or_else(|| fallback.to_path_buf())
+}
+
+/// SHA-256 of a file, as hex (Windows CNG).
+pub fn file_sha256(path: &Path) -> Result<String> {
+    use windows::Win32::Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE};
+    let data = std::fs::read(path).with_context(|| format!("{} を読めません", path.display()))?;
+    let mut out = [0u8; 32];
+    unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, &data, &mut out) }.ok().context("ハッシュを計算できません")?;
+    Ok(out.iter().map(|b| format!("{:02x}", b)).collect())
+}
+
+/// Put the resident (and the tool) into the administrator folder and register the task.
+/// With `expect`, the resident and the tool copied there must have those SHA-256 (taken before
+/// the prompt), so a file swapped in the user's folder meanwhile is not run as administrator.
+/// Each copy is checked under a temporary name and only then replaces the one in use, so a
+/// mismatch leaves the working copy (and the task) as they were.
+pub fn install_admin(src: &Path, expect: Option<(&str, Option<&str>)>) -> Result<()> {
     use windows::core::{BSTR, VARIANT};
     use windows::Win32::System::TaskScheduler::{TASK_CREATE_OR_UPDATE, TASK_LOGON_INTERACTIVE_TOKEN};
     let dir = admin_dir()?;
     std::fs::create_dir_all(&dir).with_context(|| format!("{} を作れません", dir.display()))?;
-    std::fs::copy(src.join(ADMIN_PROGRAM), dir.join(ADMIN_PROGRAM)).with_context(|| format!("{} を {} に置けません", ADMIN_PROGRAM, dir.display()))?;
+    place_checked(&src.join(ADMIN_PROGRAM), &dir.join(ADMIN_PROGRAM), expect.map(|e| e.0))?;
+    // The tool itself is the program running now (it was started behind the prompt). Without
+    // its hash it is not copied; a copy still running from an earlier version is left as it is.
+    if let (Ok(me), Some((_, Some(tool)))) = (std::env::current_exe(), expect) {
+        if me.parent() != Some(dir.as_path()) {
+            if let Err(e) = place_checked(&me, &dir.join(ADMIN_TOOL), Some(tool)) {
+                eprintln!("{:#}", e);
+            }
+        }
+    }
     let xml = admin_task_xml(&dir.join(ADMIN_PROGRAM), &current_user());
     let folder = task_folder()?;
     let none = VARIANT::default();
@@ -229,6 +263,20 @@ pub fn install_admin(src: &Path) -> Result<()> {
             .context("タスクを登録できません")?;
     }
     Ok(())
+}
+
+/// Copy `from` to `to` through a temporary name next to `to`, checking the SHA-256 there.
+fn place_checked(from: &Path, to: &Path, want: Option<&str>) -> Result<()> {
+    let name = to.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let tmp = to.with_file_name(format!("{}.new", name));
+    std::fs::copy(from, &tmp).with_context(|| format!("{} を {} に置けません", name, to.parent().map(|p| p.display().to_string()).unwrap_or_default()))?;
+    if let Some(want) = want {
+        if !file_sha256(&tmp)?.eq_ignore_ascii_case(want) {
+            let _ = std::fs::remove_file(&tmp);
+            anyhow::bail!("{} の中身が、確認の前と変わっていました。管理者として動かすのをやめました", name);
+        }
+    }
+    std::fs::rename(&tmp, to).with_context(|| format!("{} を置き換えられません。動いていないか確かめてください", to.display()))
 }
 
 /// Apps run as administrator that may still get macros and one-shot actions, kept next to the
@@ -291,6 +339,18 @@ pub fn uninstall_admin() -> Result<()> {
     if f.exists() {
         std::fs::remove_file(&f).with_context(|| format!("{} を消せません。動いていないか確かめてください", f.display()))?;
     }
+    // The tool may be the program running now: then it is moved aside under another name and
+    // goes at the next restart, so a copy put in place again before that restart stays.
+    let tool = dir.join(ADMIN_TOOL);
+    if tool.exists() && std::fs::remove_file(&tool).is_err() {
+        use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_DELAY_UNTIL_REBOOT};
+        let aside = dir.join(format!("{}.old-{}", ADMIN_TOOL, crate::status::unix_ms()));
+        // Never the live name: a copy put there again before the restart would go with it.
+        if std::fs::rename(&tool, &aside).is_ok() {
+            let w: Vec<u16> = aside.as_os_str().to_string_lossy().encode_utf16().chain(Some(0)).collect();
+            let _ = unsafe { MoveFileExW(windows::core::PCWSTR(w.as_ptr()), windows::core::PCWSTR::null(), MOVEFILE_DELAY_UNTIL_REBOOT) };
+        }
+    }
     // Only when empty: this account's folder, then the shared one.
     let _ = std::fs::remove_dir(&dir);
     if let Some(parent) = dir.parent() {
@@ -352,6 +412,15 @@ pub fn start_resident(ahubd: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sha256_of_a_file() {
+        let p = std::env::temp_dir().join(format!("althub-sha-{}.txt", std::process::id()));
+        std::fs::write(&p, b"abc").unwrap();
+        let h = file_sha256(&p).unwrap();
+        let _ = std::fs::remove_file(&p);
+        assert_eq!(h, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
 
     #[test]
     fn the_admin_task_starts_the_resident_at_logon_with_highest_rights() {

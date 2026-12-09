@@ -104,6 +104,9 @@ td.nowrap { white-space: nowrap; }
 .notice.warn { background: var(--warn-soft); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
 .notice.info { background: var(--lock-soft); border-color: color-mix(in srgb, var(--lock) 40%, transparent); }
 .notice b { display: block; font-weight: 600; }
+#updateNote { padding: 16px 32px 0; }
+#updateNote .notice { margin: 0; align-items: center; }
+#updateNote .notice > div { flex: 1; }
 
 /* Tables */
 table { border-collapse: collapse; width: 100%; }
@@ -340,6 +343,7 @@ pre.log { font: 12px/1.6 var(--mono); background: var(--raised); border: 1px sol
 </nav>
 
 <main>
+  <div id="updateNote" hidden></div>
   <section id="home"><div class="inner">
     <div id="homeNotices"></div>
     <div class="route" id="route" aria-live="polite">
@@ -394,6 +398,9 @@ pre.log { font: 12px/1.6 var(--mono); background: var(--raised); border: 1px sol
       <button class="btn" data-open="backups">バックアップのフォルダーを開く</button>
       <button class="btn" data-open="home">設定のフォルダーを開く</button>
     </div>
+    <h2>アップデート</h2>
+    <p class="muted" style="margin-top:0">設定画面を開いたときに、1 日 1 回だけ GitHub で新しい版が出ていないかを確かめます。ダウンロードとインストールは自動ではしません。</p>
+    <div class="row" style="margin-bottom:24px"><button class="btn" id="updCheck">アップデートを確認</button><span id="updState" class="muted" aria-live="polite"></span></div>
     <h2>キーの押下テスト</h2>
     <p class="muted" style="margin-top:0">「始める」を押してからキーを押すと、押した回数と離した回数を数えます。1 回押しただけなのに 2 回と数えられたキーは、チャタリングの疑いがあるので枠が黄色になります。Windows に届いた入力だけを見て、キーボードとはやりとりしないので、保護中のキーボードでも使えます。Win キーや Alt+Tab のように Windows が先に受け取るキーは数えられません。</p>
     <div class="row" style="margin-bottom:12px"><button class="btn primary" id="ktStart">始める</button><button class="btn" id="ktReset">数をリセット</button><select id="kbdLayout" aria-label="キーの配列" style="width:auto"><option value="jis">日本語配列</option><option value="us">英語配列</option></select><span id="ktState" class="muted"></span></div>
@@ -496,7 +503,7 @@ setInterval(async () => {
   const req = await rpc("takeRequest").catch(() => null);
   if (!req) return;
   if (req.addApp) { show("profiles"); await draftProfileFor(req.addApp); }
-  else if (req.page && req.page !== "home") show(req.page);
+  else if (req.page && req.page !== "home") openPage(req.page);
 }, 700);
 setInterval(() => { if (!document.hidden && !$("#home").hidden) loadHistory(); }, 4000);
 
@@ -2532,7 +2539,7 @@ function renderDevice() {
   el.innerHTML = `
     ${D.protected ? `<div class="notice info"><div><b>書き込めません</b>${esc(D.protected)}</div></div>` : ""}
     ${!D.protected && ghub ? `<div class="notice warn"><div><b>G HUB が動いているため書き込めません</b>表示はできます。書き込むには G HUB を終了してください。</div></div>` : ""}
-    ${keptBy.length ? `<div class="notice info"><div><b>このプロファイル ${num(P.number)} は PC に保存した中身で上書きされます</b>「${esc(keptBy.join("」「"))}」に切り替えると、保存した中身を書き込みます。ここで変えたときは、そのプロファイルの「いまの中身で保存し直す」を押してください。</div></div>` : ""}
+    ${keptBy.length ? `<div class="notice info"><div><b>このプロファイル ${num(P.number)} は PC に保存した中身で上書きされます</b>「${esc(keptBy.join("」「"))}」に切り替えたときや、つなぎ直したときに、保存した中身を書き込みます。ここで書き込むと、PC に保存した中身も同じ内容に書き換えます${keptBy.length > 1 ? "（保存した中身が、いま本体に入っているものと同じプロファイルだけ）" : ""}。</div></div>` : ""}
     <div class="meta"><span>${esc(D.name)}</span><span>ユニット ${esc(D.unit)}</span><span>${D.mode === 1 ? "本体モード" : "PC モード"}</span></div>
     <div class="tabs" role="tablist">${D.profiles.map((p) => `<button role="tab" aria-selected="${p.number === P.number}" data-tab="${num(p.number)}">${num(p.number)}${p.number === D.current ? '<span class="now">使用中</span>' : ""}</button>`).join("")}</div>
     ${P.error ? `<div class="notice warn"><div><b>このプロファイルは読み取れません</b>${esc(P.error)}</div></div>` : `
@@ -2941,8 +2948,20 @@ async function devWrite(cmd, args, okText) {
   $("#devMsg").innerHTML = `<span class="spinner"></span> 書き込み中`;
   try {
     const data = await rpc(cmd, args);
+    // PC copies of the slot followed the write: the settings follow, also when another device
+    // was selected meanwhile. The draft follows only where it still has the saved copy (an
+    // unsaved removal or slot change stays).
+    for (const k of data ? (data.keptAll || (data.kept ? [data.kept] : [])) : []) {
+      if (!Array.isArray(k.ids)) continue;
+      const prev = k.prev || {};
+      kmRecorded(k, (c) => { for (const p of c.profiles || []) {
+        const d = p.devices && p.devices[k.unit];
+        if (!d || !k.ids.includes(p.id) || (c === draft && ((d.stored ?? null) !== (prev[p.id] ?? null) || d.onboard_slot !== k.slot))) continue;
+        d.stored = k.hex;
+      } });
+    }
     if (gen !== devState.gen) return;
-    devState.data = data; devState.msg = okText; devState.err = "";
+    devState.data = data; devState.msg = data && data.note ? `${okText}。${data.note}` : okText; devState.err = "";
   } catch (e) {
     if (gen !== devState.gen) return;
     devState.err = e.message; devState.msg = "";
@@ -3120,9 +3139,42 @@ $("#traceBtn").addEventListener("click", async () => {
 
 document.querySelectorAll("[data-open]").forEach((b) => b.addEventListener("click", () => rpc("open", { which: b.dataset.open }).catch(() => {})));
 
+// ---- update check ------------------------------------------------------------
+// Once a day when the window opens (the answer is kept for a day), or when asked.
+function showUpdate(u) {
+  const box = $("#updateNote");
+  if (!u || !u.newer) { box.hidden = true; box.innerHTML = ""; return; }
+  box.innerHTML = `<div class="notice info"><div><b>新しい版 v${esc(u.latest)} があります</b>いまの版は v${esc(u.current)} です。ダウンロードのページから Alt-Hub-${esc(u.latest)}.zip をダウンロードして展開し、install.cmd を実行してください。</div><button class="btn primary" id="updOpen">ダウンロードのページを開く</button></div>`;
+  box.hidden = false;
+  $("#updOpen").addEventListener("click", () => rpc("openReleases").catch(() => {}));
+}
+async function checkUpdate(force) {
+  const st = $("#updState");
+  if (force) st.textContent = "確かめています…";
+  try {
+    const u = await rpc("checkUpdate", { force });
+    showUpdate(u);
+    // A kept answer says when it was got (a later try may have failed).
+    const when = u.at ? `。${new Date(u.at).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })} に確認` : "";
+    st.textContent = u.newer ? `新しい版 v${u.latest} があります（いまは v${u.current}${when}）` : `最新の版です（v${u.current}${when}）`;
+  } catch (e) {
+    if (force) st.textContent = e.message;
+  }
+}
+$("#updCheck").addEventListener("click", () => checkUpdate(true));
+// "update" (tray menu): the diagnostics page, checking right away.
+function openPage(page) {
+  if (page !== "update") return show(page);
+  show("diag");
+  $("#updState").scrollIntoView({ block: "center" });
+  checkUpdate(true);
+}
+// Opened to check right away (tray menu): that check replaces the daily one.
+if (window.__startPage !== "update") checkUpdate(false);
+
 refresh().then(async () => {
   loadHistory();
-  if (window.__startPage && window.__startPage !== "home") show(window.__startPage);
+  if (window.__startPage && window.__startPage !== "home") openPage(window.__startPage);
   if (window.__addApp) await draftProfileFor(window.__addApp);
 });
 

@@ -23,7 +23,14 @@ const PAGE: &str = include_str!("../../ui/index.html");
 
 enum UserEvent {
     Reply(u64, Value),
+    /// Requests under way have finished after the window was closed.
+    Quit,
 }
+
+/// Requests being handled. Closing the window waits for them, so a write to a device is
+/// never cut off half-way.
+static IN_FLIGHT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static CLOSING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The keyboard whose key numbers are being checked (its test assignments are on it): put
 /// back when the window closes mid-way.
@@ -114,6 +121,7 @@ static STARTUP_CHANGE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 static UI_THREAD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 fn main() {
+    alt_hub::crash::install("ahub-ui");
     UI_THREAD.store(unsafe { windows::Win32::System::Threading::GetCurrentThreadId() }, std::sync::atomic::Ordering::Relaxed);
     if let Err(e) = run() {
         let msg: Vec<u16> = format!("設定画面を開けませんでした：{:#}", e).encode_utf16().chain(Some(0)).collect();
@@ -139,12 +147,25 @@ fn request_file() -> std::path::PathBuf {
 fn first_instance(page: &str, add_app: &Option<String>) -> bool {
     use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
     use windows::Win32::System::Threading::CreateMutexW;
-    let created = unsafe { CreateMutexW(None, false, windows::core::w!("Local\\AltHub.ui")) };
-    let Ok(handle) = created else { return true };
-    if unsafe { GetLastError() } != ERROR_ALREADY_EXISTS {
-        // HANDLE does not close on drop: the mutex stays held for the life of the process.
-        let _ = handle;
-        return true;
+    // A window that was closed may still be ending, hidden (it finishes requests under way):
+    // then wait for it to go and open a new one, instead of handing the request to it.
+    // (It may take as long as its close wait, 10 minutes, at worst.)
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(610);
+    loop {
+        let created = unsafe { CreateMutexW(None, false, windows::core::w!("Local\\AltHub.ui")) };
+        let Ok(handle) = created else { return true };
+        if unsafe { GetLastError() } != ERROR_ALREADY_EXISTS {
+            // HANDLE does not close on drop: the mutex stays held for the life of the process.
+            let _ = handle;
+            return true;
+        }
+        unsafe {
+            let _ = windows::Win32::Foundation::CloseHandle(handle);
+        }
+        if other_window_visible() || std::time::Instant::now() >= until {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
     }
     let req = json!({ "page": page, "addApp": add_app });
     let _ = std::fs::create_dir_all(paths::home());
@@ -153,11 +174,26 @@ fn first_instance(page: &str, add_app: &Option<String>) -> bool {
     false
 }
 
+fn other_window_visible() -> bool {
+    other_window().is_some()
+}
+
 fn bring_existing_to_front() {
+    use windows::Win32::UI::WindowsAndMessaging::{IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE};
+    if let Some(h) = other_window() {
+        unsafe {
+            if IsIconic(h).as_bool() {
+                let _ = ShowWindow(h, SW_RESTORE);
+            }
+            let _ = SetForegroundWindow(h);
+        }
+    }
+}
+
+/// The visible window of another settings process, if any.
+fn other_window() -> Option<windows::Win32::Foundation::HWND> {
     use windows::Win32::Foundation::{BOOL, HWND, LPARAM};
-    use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetForegroundWindow, ShowWindow, SW_RESTORE,
-    };
+    use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, IsWindowVisible};
     let me = std::process::id();
     let pids: Vec<u32> = foreground::processes()
         .into_iter()
@@ -181,13 +217,8 @@ fn bring_existing_to_front() {
     let mut s = Search { pids, found: None };
     unsafe {
         let _ = EnumWindows(Some(each), LPARAM(&mut s as *mut Search as isize));
-        if let Some(h) = s.found {
-            if IsIconic(h).as_bool() {
-                let _ = ShowWindow(h, SW_RESTORE);
-            }
-            let _ = SetForegroundWindow(h);
-        }
     }
+    s.found
 }
 
 fn run() -> anyhow::Result<()> {
@@ -197,7 +228,8 @@ fn run() -> anyhow::Result<()> {
         .iter()
         .position(|a| a == "--page")
         .and_then(|i| args.get(i + 1))
-        .filter(|p| ["home", "profiles", "devices", "diag"].contains(&p.as_str()))
+        // "update": the diagnostics page, checking for a new release right away (tray menu).
+        .filter(|p| ["home", "profiles", "devices", "diag", "update"].contains(&p.as_str()))
         .cloned()
         .unwrap_or_else(|| "home".into());
     // `--add-app <path>` (from the resident's "new game" notification): open a draft profile.
@@ -235,11 +267,36 @@ fn run() -> anyhow::Result<()> {
         let cmd = msg["cmd"].as_str().unwrap_or("").to_string();
         let args = msg["args"].clone();
         let proxy = proxy.clone();
+        use std::sync::atomic::Ordering::SeqCst;
+        // Counted before the window can see it closed: either the close waits for this
+        // request, or the request is dropped.
+        // The update check touches no device: closing does not wait for it.
+        let counted = cmd != "checkUpdate";
+        if counted {
+            IN_FLIGHT.fetch_add(1, SeqCst);
+        }
+        if CLOSING.load(SeqCst) {
+            if counted {
+                IN_FLIGHT.fetch_sub(1, SeqCst);
+            }
+            return;
+        }
         std::thread::spawn(move || {
+            // Counted down however the request ends, a panic included.
+            struct Done(bool);
+            impl Drop for Done {
+                fn drop(&mut self) {
+                    if self.0 {
+                        IN_FLIGHT.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                    }
+                }
+            }
+            let _done = Done(counted);
             alt_hub::win::com_init();
-            let result = match handle(&cmd, &args) {
-                Ok(v) => json!({ "ok": true, "data": v }),
-                Err(e) => json!({ "ok": false, "error": format!("{:#}", e) }),
+            let result = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handle(&cmd, &args))) {
+                Ok(Ok(v)) => json!({ "ok": true, "data": v }),
+                Ok(Err(e)) => json!({ "ok": false, "error": format!("{:#}", e) }),
+                Err(_) => json!({ "ok": false, "error": "内部のエラーで止まりました。くわしくは設定フォルダーの logs\\crash.log にあります" }),
             };
             let _ = proxy.send_event(UserEvent::Reply(id, result));
         });
@@ -266,10 +323,31 @@ fn run() -> anyhow::Result<()> {
         .with_drag_drop_handler(|_| true)
         .build(&window)?;
 
+    let quit_proxy = event_loop.create_proxy();
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
         match event {
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
+                use std::sync::atomic::Ordering::SeqCst;
+                if CLOSING.swap(true, SeqCst) {
+                    return;
+                }
+                // Gone from the screen at once; the process ends when the requests under way
+                // (a write to a device, say) are done.
+                window.set_visible(false);
+                let proxy = quit_proxy.clone();
+                std::thread::spawn(move || {
+                    // Every device request has its own time limits, so this ends; the long
+                    // bound is only against a request that never returns (a flash write is
+                    // never cut short by it in practice).
+                    let until = std::time::Instant::now() + std::time::Duration::from_secs(600);
+                    while IN_FLIGHT.load(SeqCst) > 0 && std::time::Instant::now() < until {
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                    }
+                    let _ = proxy.send_event(UserEvent::Quit);
+                });
+            }
+            Event::UserEvent(UserEvent::Quit) => {
                 end_key_check();
                 *control_flow = ControlFlow::Exit
             }
@@ -356,8 +434,8 @@ fn handle(cmd: &str, a: &Value) -> anyhow::Result<Value> {
             let kind = s(a, "kind")?;
             let value = s(a, "value")?;
             let b = Binding::parse_typed(&kind, &value).map_err(|m| anyhow::anyhow!(m))?;
-            onboard_write(&key, profile, Some(button), |sector| ob::patch_button(sector, button, false, &b))?;
-            onboard_read(&key)
+            let kept = onboard_write(&key, profile, Some(button), |sector| ob::patch_button(sector, button, false, &b))?;
+            Ok(with_kept(onboard_read(&key)?, kept))
         }
         "setButtonMacro" => {
             // A macro the mouse plays itself: written to a free sector of its memory, then the
@@ -371,37 +449,62 @@ fn handle(cmd: &str, a: &Value) -> anyhow::Result<Value> {
             }
             let ops = alt_hub::win::remap::onboard_macro_ops(&steps, ui_layout()).map_err(|m| anyhow::anyhow!(m))?;
             let body = ob::encode_macro(&ops);
-            let sector = {
-                let o = dev::open(&key)?;
-                check_writable(&o)?;
-                let _lock = dev::lock_device(&o)?;
-                let inf = dev::info(&o)?;
-                if let Some(why) = dev::write_blocker(&o, &inf) {
-                    anyhow::bail!(why);
+            let o = dev::open(&key)?;
+            check_writable(&o)?;
+            // One lock from the first read to the button's read-back, so nothing else can take
+            // the sector or change the profile in between.
+            let _lock = dev::lock_device(&o)?;
+            let inf = dev::info(&o)?;
+            if let Some(why) = dev::write_blocker(&o, &inf) {
+                anyhow::bail!(why);
+            }
+            if inf.macro_format != 1 {
+                anyhow::bail!("この機器のマクロの形式 {} には書き込めません", inf.macro_format);
+            }
+            let image = ob::macro_sector_image(&body, inf.sector_size as usize)
+                .ok_or_else(|| anyhow::anyhow!("マクロが長すぎます。{1} バイトまでで、いまは {0} バイトです", body.len(), inf.sector_size))?;
+            // Check the button and the profile (its checksum too) before anything is written.
+            let (entry, before) = onboard_target(&o, &inf, profile, Some(button))?;
+            ob::patch_button(&before, button, false, &Binding::Macro { page: 0, offset: 0 }).map_err(|m| anyhow::anyhow!(m))?;
+            let candidates = dev::macro_sector_candidates(&o, &inf)?;
+            if candidates.is_empty() {
+                anyhow::bail!("マウスのマクロの置き場所に空きがありません");
+            }
+            dev::save_dump(&dev::dump(&o)?)?;
+            // A sector used before may refuse the new bytes; then the next place is tried.
+            let mut written = None;
+            let mut last_err = None;
+            for sector in candidates.into_iter().take(3) {
+                match dev::write_macro_sector(&o, sector, &image) {
+                    Ok(()) => {
+                        written = Some(sector);
+                        break;
+                    }
+                    // Only a sector that refused the bytes sends the macro to the next place.
+                    Err(e) if e.is::<dev::WriteFailed>() => last_err = Some(e),
+                    Err(e) => return Err(e),
                 }
-                if inf.macro_format != 1 {
-                    anyhow::bail!("この機器のマクロの形式 {} には書き込めません", inf.macro_format);
-                }
-                let image = ob::macro_sector_image(&body, inf.sector_size as usize)
-                    .ok_or_else(|| anyhow::anyhow!("マクロが長すぎます。{1} バイトまでで、いまは {0} バイトです", body.len(), inf.sector_size))?;
-                let Some(sector) = dev::free_macro_sector(&o, &inf)? else {
-                    anyhow::bail!("マウスのマクロの置き場所に空きがありません");
-                };
-                dev::save_dump(&dev::dump(&o)?)?;
-                dev::write_macro_sector(&o, sector, &image)?;
-                sector
+            }
+            let Some(sector) = written else {
+                return Err(last_err.unwrap_or_else(|| anyhow::anyhow!("マクロを書き込めませんでした")));
             };
             let b = Binding::Macro { page: sector as u8, offset: 0 };
-            onboard_write(&key, profile, Some(button), |s| ob::patch_button(s, button, false, &b))?;
-            onboard_read(&key)
+            let after = ob::patch_button(&before, button, false, &b).map_err(|m| anyhow::anyhow!(m))?;
+            let mut kept = None;
+            if after != before {
+                dev::write_profile_sector(&o, entry.sector, &after)?;
+                kept = kept_or_warning(follow_kept_copies(&o.unit_id(), profile, &before, &after));
+            }
+            drop(_lock);
+            Ok(with_kept(onboard_read(&key)?, kept))
         }
         "setDpi" => {
             let key = s(a, "key")?;
             let profile = n(a, "profile")? as usize;
             let dpi: Vec<u16> = serde_json::from_value(a["dpi"].clone())?;
             let def = n(a, "default")? as u8;
-            onboard_write(&key, profile, None, |sector| ob::patch_dpi(sector, &dpi, def))?;
-            onboard_read(&key)
+            let kept = onboard_write(&key, profile, None, |sector| ob::patch_dpi(sector, &dpi, def))?;
+            Ok(with_kept(onboard_read(&key)?, kept))
         }
         "analog" => {
             // Stored actuation points of a magnetic keyboard (read only).
@@ -568,8 +671,8 @@ fn handle(cmd: &str, a: &Value) -> anyhow::Result<Value> {
             let profile = n(a, "profile")? as usize;
             let block = n(a, "block")? as usize;
             let led: ob::Led = serde_json::from_value(a["led"].clone())?;
-            onboard_write(&key, profile, None, |sector| ob::patch_led(sector, block, &led))?;
-            onboard_read(&key)
+            let kept = onboard_write(&key, profile, None, |sector| ob::patch_led(sector, block, &led))?;
+            Ok(with_kept(onboard_read(&key)?, kept))
         }
         "backups" => {
             let unit = s(a, "unit")?;
@@ -639,13 +742,13 @@ fn handle(cmd: &str, a: &Value) -> anyhow::Result<Value> {
                 if ob::fingerprint(&src) != want_src {
                     anyhow::bail!("元のプロファイルがプレビューのあとで変わりました。もう一度プレビューしてください");
                 }
-                onboard_write(&target, profile, None, |sector| {
+                let kept = onboard_write(&target, profile, None, |sector| {
                     if ob::fingerprint(sector) != want_dst {
                         return Err("このマウスのプロファイルがプレビューのあとで変わりました。もう一度プレビューしてください".into());
                     }
                     ob::migrate(&src, sector, src_count, dst_count, basic, dpi).map(|p| p.sector)
                 })?;
-                return onboard_read(&target);
+                return Ok(with_kept(onboard_read(&target)?, kept));
             }
             let o = dev::open(&target)?;
             let inf = dev::info(&o)?;
@@ -673,9 +776,43 @@ fn handle(cmd: &str, a: &Value) -> anyhow::Result<Value> {
             let _lock = dev::lock_device(&o)?;
             let d: dev::Dump = serde_json::from_str(&std::fs::read_to_string(&file)?)?;
             // Snapshot first, so a restore can be undone too.
-            dev::save_dump(&dev::dump(&o)?)?;
-            dev::restore(&o, &d)?;
-            onboard_read(&key)
+            let snap = dev::dump(&o)?;
+            dev::save_dump(&snap)?;
+            let r = dev::restore(&o, &d, true)?;
+            // PC copies of the restored slots follow, as after an edit here.
+            let mut kept = vec![];
+            let mut warnings = vec![];
+            for (i, old) in snap.profiles.iter().enumerate() {
+                let Ok(before) = dev::from_hex(&old.hex) else { continue };
+                let after = match dev::slot_contents(&o, i as u16 + 1) {
+                    Ok(a) => a,
+                    Err(e) => {
+                        warnings.push(format!("本体プロファイル {} を読み直せず、PC に保存した中身と比べられませんでした（{:#}）", i + 1, e));
+                        continue;
+                    }
+                };
+                if before != after {
+                    match kept_or_warning(follow_kept_copies(&o.unit_id(), i + 1, &before, &after)) {
+                        Some(k) if k.get("warning").is_some() => warnings.push(k["warning"].as_str().unwrap_or_default().to_string()),
+                        Some(k) => kept.push(k),
+                        None => {}
+                    }
+                }
+            }
+            drop(_lock);
+            let mut v = onboard_read(&key)?;
+            // The restore's own note, the PC copies that followed, and those that could not.
+            let mut notes: Vec<String> = r.note().into_iter().collect();
+            if !kept.is_empty() {
+                let names: Vec<String> = kept.iter().flat_map(|k| serde_json::from_value::<Vec<String>>(k["names"].clone()).unwrap_or_default()).collect();
+                notes.push(format!("PC に保存した「{}」の中身も、戻した内容に書き換えました", names.join("」「")));
+                v["keptAll"] = json!(kept);
+            }
+            notes.extend(warnings);
+            if !notes.is_empty() {
+                v["note"] = json!(notes.join("。"));
+            }
+            Ok(v)
         }
         "log" => {
             // The trace asks for more: it filters by time, so it must not lose recent lines
@@ -691,6 +828,18 @@ fn handle(cmd: &str, a: &Value) -> anyhow::Result<Value> {
             let keep = if trace { 20_000 } else { 300 };
             let tail = lines[lines.len().saturating_sub(keep)..].join("\n");
             Ok(json!(tail))
+        }
+        "checkUpdate" => {
+            // At most once a day unless asked (force); the answer is kept in the settings folder.
+            let current = env!("CARGO_PKG_VERSION");
+            let force = a["force"].as_bool().unwrap_or(false);
+            let c = if force { alt_hub::update::check_now()? } else { alt_hub::update::check_daily()? };
+            Ok(json!({ "current": current, "latest": c.latest, "newer": alt_hub::update::is_newer(&c.latest, current), "at": c.at_ms as u64 }))
+        }
+        "openReleases" => {
+            // Always the fixed page of the public repository.
+            alt_hub::win::actions::run(alt_hub::update::RELEASES_PAGE, None)?;
+            Ok(json!(true))
         }
         "open" => {
             let which = s(a, "which")?;
@@ -757,7 +906,7 @@ fn handle(cmd: &str, a: &Value) -> anyhow::Result<Value> {
             let _one = STARTUP_CHANGE.lock().unwrap_or_else(|e| e.into_inner());
             let apps: Vec<String> = serde_json::from_value(a["apps"].clone())?;
             let apps = alt_hub::win::autostart::check_allowed_apps(&apps)?;
-            let ahub = std::env::current_exe()?.with_file_name("ahub.exe");
+            let ahub = alt_hub::win::autostart::elevation_program(&std::env::current_exe()?.with_file_name("ahub.exe"));
             alt_hub::win::autostart::run_elevated(&ahub, &format!("admin-apply apps \"{}\"", apps.join("|")))?;
             Ok(json!({ "apps": apps }))
         }
@@ -869,7 +1018,7 @@ fn migrate_source(a: &Value) -> anyhow::Result<(Vec<u8>, usize)> {
 
 fn check_writable(o: &dev::Opened) -> anyhow::Result<()> {
     o.authorize()?;
-    let writers = ghub::report().writers();
+    let writers = ghub::writers_checked().map_err(|m| anyhow::anyhow!(m))?;
     if !writers.is_empty() && std::env::var("AHUB_ALLOW_WITH_GHUB").as_deref() != Ok("1") {
         anyhow::bail!("G HUB が動いているため書き込みません。G HUB を終了してから試してください。動いているもの：{}", dedup(writers).join("、"));
     }
@@ -954,12 +1103,82 @@ fn macro_text(ops: &[ob::MacroOp]) -> String {
 }
 
 /// Back up the device, patch one profile sector, write it and verify by reading back.
+/// The profile sector to change and its contents, after checking the button exists.
+fn onboard_target(o: &dev::Opened, inf: &dev::Info, profile: usize, button: Option<usize>) -> anyhow::Result<(ob::DirEntry, Vec<u8>)> {
+    if button.is_some_and(|b| b >= inf.button_count as usize) {
+        anyhow::bail!("ボタン番号 {} はこの機器にありません", button.unwrap());
+    }
+    let entry = dev::read_directory(o, inf)?
+        .get(profile.wrapping_sub(1))
+        .cloned()
+        .ok_or_else(|| anyhow::anyhow!("プロファイル {} はありません", profile))?;
+    let before = dev::read_sector(o, entry.sector, inf.sector_size)?;
+    Ok((entry, before))
+}
+
+/// After a slot of `unit` changed from `before` to `after` here, profiles that keep that slot's
+/// contents on the PC would write the old copy back on the next switch or reconnect. Their copy
+/// follows the edit: the only profile keeping the slot, or those whose copy was what the slot
+/// held (with several, a copy of another profile's contents is left alone).
+fn follow_kept_copies(unit: &str, slot: usize, before: &[u8], after: &[u8]) -> anyhow::Result<Option<Value>> {
+    let hex = dev::to_hex(after);
+    let keeps = |d: &config::DeviceSettings| d.stored.is_some() && d.onboard_slot.map(usize::from) == Some(slot);
+    let res = config::edit(&paths::config_file(), |c| {
+        let keepers: Vec<usize> = (0..c.profiles.len())
+            .filter(|&i| c.profiles[i].devices.get(unit).is_some_and(|d| keeps(d)))
+            .collect();
+        let held = |i: &usize| {
+            c.profiles[*i].devices[unit].stored.as_deref().and_then(|h| ob::from_hex(h).ok()).as_deref() == Some(before)
+        };
+        let chosen: Vec<usize> = if keepers.len() == 1 { keepers } else { keepers.into_iter().filter(held).collect() };
+        let chosen: Vec<usize> = chosen
+            .into_iter()
+            .filter(|&i| c.profiles[i].devices[unit].stored.as_deref() != Some(hex.as_str()))
+            .collect();
+        if chosen.is_empty() {
+            return Ok(None);
+        }
+        let before_rev = config::revision(c);
+        let mut ids = vec![];
+        let mut names = vec![];
+        let mut prev = serde_json::Map::new();
+        for i in chosen {
+            let p = &mut c.profiles[i];
+            if let Some(d) = p.devices.get_mut(unit) {
+                prev.insert(p.id.clone(), json!(d.stored.clone()));
+                d.stored = Some(hex.clone());
+            }
+            ids.push(p.id.clone());
+            names.push(p.name.clone());
+        }
+        // `slot` and `prev` (each copy before): the page's draft follows only where it still
+        // has those, whatever the page has polled meanwhile.
+        Ok(Some(json!({ "before": before_rev, "rev": config::revision(c), "unit": unit, "hex": hex, "ids": ids, "names": names,
+            "slot": slot, "prev": prev })))
+    })?;
+    Ok(res)
+}
+
+/// The note shown after a write when PC copies followed it.
+fn with_kept(mut v: Value, kept: Option<Value>) -> Value {
+    if let Some(w) = kept.as_ref().and_then(|k| k["warning"].as_str()) {
+        v["note"] = json!(w);
+        return v;
+    }
+    if let Some(k) = kept {
+        let names: Vec<String> = serde_json::from_value(k["names"].clone()).unwrap_or_default();
+        v["note"] = json!(format!("PC に保存した「{}」の中身も、マウスと同じ内容に書き換えました", names.join("」「")));
+        v["kept"] = k;
+    }
+    v
+}
+
 fn onboard_write(
     key: &str,
     profile: usize,
     button: Option<usize>,
     patch: impl FnOnce(&[u8]) -> Result<Vec<u8>, String>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Option<Value>> {
     let o = dev::open(key)?;
     check_writable(&o)?;
     // One edit at a time per device, from the first read to the read-back (UI and CLI).
@@ -968,23 +1187,26 @@ fn onboard_write(
     if let Some(why) = dev::write_blocker(&o, &inf) {
         anyhow::bail!(why);
     }
-    // Format 4 (keyboards): only the G-key slots were checked on a device.
-    if inf.profile_format == 4 && button.is_none() {
+    // Format 4 keyboards: only the G-key slots were checked on a device.
+    if dev::g_keys_only(&inf, o.probe.device_type.as_deref()) && button.is_none() {
         anyhow::bail!("形式 4 のキーボードの本体プロファイルには、G キーの割り当てだけを書き込みます");
     }
-    if button.is_some_and(|b| b >= inf.button_count as usize) {
-        anyhow::bail!("ボタン番号 {} はこの機器にありません", button.unwrap());
-    }
-    let entry = dev::read_directory(&o, &inf)?
-        .get(profile.wrapping_sub(1))
-        .cloned()
-        .ok_or_else(|| anyhow::anyhow!("プロファイル {} はありません", profile))?;
-    let before = dev::read_sector(&o, entry.sector, inf.sector_size)?;
+    let (entry, before) = onboard_target(&o, &inf, profile, button)?;
     let after = patch(&before).map_err(|m| anyhow::anyhow!(m))?;
     if after == before {
-        return Ok(());
+        return Ok(None);
     }
     dev::save_dump(&dev::dump(&o)?)?;
     dev::write_profile_sector(&o, entry.sector, &after)?;
-    Ok(())
+    Ok(kept_or_warning(follow_kept_copies(&o.unit_id(), profile, &before, &after)))
+}
+
+/// The device write is done either way: a PC copy that could not follow is reported, not
+/// turned into a failed write (a retry would find nothing to write and leave the copy stale).
+fn kept_or_warning(r: anyhow::Result<Option<Value>>) -> Option<Value> {
+    match r {
+        Ok(k) => k,
+        Err(e) => Some(json!({ "warning": format!(
+            "PC に保存した中身は書き換えられませんでした（{:#}）。そのプロファイルの「いまの中身で保存し直す」を押してください", e) })),
+    }
 }

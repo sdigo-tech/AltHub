@@ -1,10 +1,10 @@
-//! `ahub`: diagnostics CLI for Alt Hub (phase 1, read-only).
+//! `ahub`: command-line tool for Alt Hub (diagnostics, install, and device commands).
 
 use anyhow::{bail, Result};
 use alt_hub::{config, paths, resolve, status::Status};
 
 const HELP: &str = "\
-ahub — Alt Hub の診断ツール（読み取り専用の段階）
+ahub — Alt Hub のコマンドラインツール（診断・インストール・機器の操作）
 
 使い方:
   ahub devices [--no-probe] [--json]   機器の一覧（HID++ は読み取りの問い合わせだけ）
@@ -39,6 +39,7 @@ ahub — Alt Hub の診断ツール（読み取り専用の段階）
   ahub brightness <機器> [0〜100]      キーボードの明るさを見る・変える
   ahub analog <機器> [actuation <mm>|rt <mm|off>|restore|check|files]
                                       磁気スイッチのキーボードの作動点（変更は今だけ。restore で戻す）
+  ahub check-update                    新しい版が出ていないか GitHub で確かめる（ダウンロードはしない）
   ahub protect                         保護中の機器の一覧（protect.json。変えるとすぐ反映）
 
 設定を変えると、常駐プロセスは 2 秒以内に読み直す。
@@ -46,11 +47,18 @@ ahub — Alt Hub の診断ツール（読み取り専用の段階）
 設定の場所: %USERPROFILE%\\.alt-hub（AHUB_HOME で変更可）";
 
 fn main() {
+    // As administrator (the step behind the prompt), the settings folder is guarded like the
+    // resident's: no AHUB_HOME, no writes through links.
+    paths::set_admin(alt_hub::win::actions::elevated());
+    alt_hub::crash::install("ahub");
     if let Err(e) = run() {
         eprintln!("エラー: {:#}", e);
         // The administrator step runs without a window: keep its reason where the user can read it.
         if std::env::args().nth(1).as_deref() == Some("admin-apply") {
             let f = paths::log_dir().join("admin.log");
+            if paths::check_write(&f).is_err() {
+                std::process::exit(1);
+            }
             let line = format!("{} {:#}\n", alt_hub::status::unix_ms(), e);
             let _ = std::fs::OpenOptions::new().create(true).append(true).open(f).and_then(|mut h| std::io::Write::write_all(&mut h, line.as_bytes()));
         }
@@ -62,6 +70,9 @@ fn run() -> Result<()> {
     // Distinct HID++ software ID per process (ahubd 0x0E, settings window 0x0C, CLI 0x0D).
     alt_hub::win::hidpp::set_software_id(0x0D);
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // --allow-ghub is taken out here, so commands reading their arguments in order do not see it.
+    ALLOW_GHUB.store(args.iter().any(|a| a == "--allow-ghub"), std::sync::atomic::Ordering::Relaxed);
+    let args: Vec<String> = args.into_iter().filter(|a| a != "--allow-ghub").collect();
     let has = |f: &str| args.iter().any(|a| a == f);
     let json = has("--json");
     match args.first().map(String::as_str) {
@@ -114,7 +125,7 @@ fn run() -> Result<()> {
             }
             use alt_hub::win::autostart as a;
             match (args.get(1).map(String::as_str), args.get(2)) {
-                (Some("on"), Some(src)) => a::install_admin(std::path::Path::new(src)),
+                (Some("on"), Some(src)) => a::install_admin(std::path::Path::new(src), args.get(3).map(|h| (h.as_str(), args.get(4).map(String::as_str)))),
                 (Some("off"), _) => a::uninstall_admin(),
                 // The apps run as administrator that may get macros ("path|path", paths cannot
                 // contain "|").
@@ -139,6 +150,16 @@ fn run() -> Result<()> {
         Some("config") => config_cmd(args.get(1).map(String::as_str)),
         Some("autostart") => autostart(args.get(1).map(String::as_str)),
         Some("status") => status(),
+        Some("check-update") => {
+            let c = alt_hub::update::check_now()?;
+            let cur = env!("CARGO_PKG_VERSION");
+            if alt_hub::update::is_newer(&c.latest, cur) {
+                println!("新しい版 v{} があります（いまは v{}）：{}", c.latest, cur, alt_hub::update::RELEASES_PAGE);
+            } else {
+                println!("最新の版です（v{}。公開されている最新は v{}）", cur, c.latest);
+            }
+            Ok(())
+        }
         Some("raw") => raw(&args),
         Some("light") => {
             // Try a lighting effect (RAM only) or give the lighting back: ahub light <機器> <種類> [#RRGGBB] [ms]
@@ -146,6 +167,7 @@ fn run() -> Result<()> {
             let (Some(sel), Some(kind)) = (args.get(1), args.get(2)) else {
                 bail!("使い方: ahub light <機器> fixed|breathing|cycle|wave|ripple|off|release [#RRGGBB] [ミリ秒]")
             };
+            cli_ghub_guard(&args)?;
             let color = args.iter().skip(3).find(|a| a.starts_with('#')).map(|h| {
                 let v = u32::from_str_radix(h.trim_start_matches('#'), 16).unwrap_or(0xFFFFFF);
                 [(v >> 16) as u8, (v >> 8) as u8, v as u8]
@@ -191,6 +213,9 @@ fn run() -> Result<()> {
             let (Some(sel), Some(what)) = (args.get(1), args.get(2)) else {
                 bail!("使い方: ahub perkey <機器> info | <#RRGGBB> [番号=#RRGGBB ...]（番号は 10 進）")
             };
+            if what != "info" {
+                cli_ghub_guard(&args)?;
+            }
             let o = alt_hub::win::onboard_dev::open(sel)?;
             o.authorize()?;
             let rgb = |h: &str| -> Result<[u8; 3]> {
@@ -246,6 +271,9 @@ fn run() -> Result<()> {
         }
         Some("brightness") => {
             let Some(sel) = args.get(1) else { bail!("使い方: ahub brightness <機器> [0〜100]") };
+            if args.get(2).is_some() {
+                cli_ghub_guard(&args)?;
+            }
             let o = alt_hub::win::onboard_dev::open(sel)?;
             o.authorize()?;
             let range = alt_hub::win::lighting::brightness_range(&o)?;
@@ -259,6 +287,11 @@ fn run() -> Result<()> {
         }
         Some("analog") => {
             let Some(sel) = args.get(1) else { bail!("使い方: ahub analog <機器>") };
+            // Only the changes write (files, layout, check and showing only read).
+            // listen turns key-depth reports on and off on the keyboard, so it counts as a change.
+            if matches!(args.get(2).map(String::as_str), Some("actuation" | "rt" | "restore" | "listen")) {
+                cli_ghub_guard(&args)?;
+            }
             let o = alt_hub::win::onboard_dev::open(sel)?;
             o.authorize()?;
             let mm = |a: Option<&String>| -> Result<u8> {
@@ -441,13 +474,17 @@ fn profile_cmd(args: &[String]) -> Result<()> {
             // Compare and replace under the same lock, so the preview matches what is replaced.
             let changed = config::edit(&path, |cfg| {
                 let d = config::diff(cfg, &new);
-                if d.is_empty() {
+                if *cfg == new {
                     println!("今の設定と同じです");
                     return Ok(false);
                 }
                 println!("読み込むと次のように変わります：");
                 for l in &d {
                     println!("  {}", l);
+                }
+                if d.is_empty() {
+                    // Only what the PC learned about keyboards differs (not listed above).
+                    println!("  Alt Hub が覚えたキーボードのキー番号だけが違います");
                 }
                 for (p, m) in config::missing_paths(&new) {
                     println!("  注意：「{}」の {} はこのPCにありません（あとで `ahub register` で登録し直せます）", p, m);
@@ -491,8 +528,14 @@ fn onboard_cmd(args: &[String]) -> Result<()> {
     let inf = dev::info(&o)?;
     let mut protected = o.authorize().err().map(|e| e.to_string());
     // Spec: no writes while official G HUB may write too, unless explicitly allowed for a test.
-    let writers = alt_hub::win::ghub::report().writers();
-    if protected.is_none() && !writers.is_empty() && !args.iter().any(|a| a == "--allow-ghub") {
+    let writers = match alt_hub::win::ghub::writers_checked() {
+        Ok(w) => w,
+        Err(m) => {
+            protected = protected.or(Some(m));
+            vec![]
+        }
+    };
+    if protected.is_none() && !writers.is_empty() && !allow_ghub() {
         protected = Some(format!(
             "{} が動いているため書き込みません（試験で承知のうえなら --allow-ghub）",
             writers.join("、")
@@ -601,7 +644,7 @@ fn onboard_cmd(args: &[String]) -> Result<()> {
             }
             let (pn, ln): (usize, usize) = (pn.parse()?, ln.parse()?);
             let led: ob::Led = serde_json::from_str(js)?;
-            if inf.profile_format == 4 {
+            if dev::g_keys_only(&inf, o.probe.device_type.as_deref()) {
                 bail!("形式 4（キーボード）の本体プロファイルは、G キーの割り当てだけを書き込みます");
             }
             if let Some(why) = dev::write_blocker(&o, &inf) {
@@ -719,8 +762,11 @@ fn onboard_cmd(args: &[String]) -> Result<()> {
             // Keep the current contents too, so the restore itself can be undone.
             let path = dev::save_dump(&dev::dump(&o)?)?;
             println!("戻す前のバックアップ：{}", path.display());
-            let n = dev::restore(&o, &d)?;
-            println!("{} 個のセクターを書き戻し、読み戻して一致を確認しました", n);
+            let r = dev::restore(&o, &d, false)?;
+            println!("プロファイル {} 個とマクロ {} 個を書き戻し、読み戻して一致を確認しました", r.profiles, r.macros);
+            if let Some(n) = r.note() {
+                println!("{}", n);
+            }
         }
         _ => bail!("ahub onboard show|dump|set-button|select|mode|restore <機器> ..."),
     }
@@ -764,8 +810,8 @@ fn stop_resident() -> Result<usize> {
             let _ = PostMessageW(*h, WM_CLOSE, WPARAM(0), LPARAM(0));
         }
     }
-    // Wait for the processes to go away (fail-safe may take up to ~2 s).
-    for _ in 0..40 {
+    // Wait for the processes to go away (the resident finishes a write under way first).
+    for _ in 0..200 {
         if !ahubd_running() {
             break;
         }
@@ -774,15 +820,107 @@ fn stop_resident() -> Result<usize> {
     Ok(found.len())
 }
 
-fn ahubd_running() -> bool {
+/// A process of this name runs in this Windows session (another user's Alt Hub is not ours
+/// to stop or wait for).
+fn running_here(name: &str) -> bool {
+    use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+    let session = |pid: u32| {
+        let mut s = 0u32;
+        unsafe { ProcessIdToSessionId(pid, &mut s) }.ok().map(|_| s)
+    };
+    let own = session(std::process::id());
     alt_hub::win::foreground::processes()
         .into_iter()
-        .any(|(_, n)| n.eq_ignore_ascii_case("ahubd.exe"))
+        .any(|(pid, n)| n.eq_ignore_ascii_case(name) && (own.is_none() || session(pid) == own))
+}
+
+/// Before a write from the command line: not while G HUB may write too (unless a test says
+/// --allow-ghub), and not when that cannot be checked.
+fn cli_ghub_guard(_args: &[String]) -> Result<()> {
+    if allow_ghub() {
+        return Ok(());
+    }
+    let writers = alt_hub::win::ghub::writers_checked().map_err(|m| anyhow::anyhow!(m))?;
+    if !writers.is_empty() {
+        bail!("G HUB（{}）が動いているため書き込みません（試験で承知のうえなら --allow-ghub）", writers.join("、"));
+    }
+    Ok(())
+}
+
+static ALLOW_GHUB: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn allow_ghub() -> bool {
+    ALLOW_GHUB.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn ahubd_running() -> bool {
+    running_here("ahubd.exe")
+}
+
+/// Put the new programs in place all together, or not at all. Each is copied next to its
+/// target under a temporary name first; then the old files are renamed aside (a running
+/// program can be renamed, not overwritten) and the new ones take their names. A failure
+/// puts the old files back.
+fn replace_binaries(src_dir: &std::path::Path, dst: &std::path::Path) -> Result<()> {
+    let stamp = alt_hub::status::unix_ms();
+    let new_name = |n: &str| dst.join(format!("{}.new", n));
+    let old_name = |n: &str| dst.join(format!("{}.old-{}", n, stamp));
+    for name in BINARIES {
+        if let Err(e) = std::fs::copy(src_dir.join(name), new_name(name)) {
+            for n in BINARIES {
+                let _ = std::fs::remove_file(new_name(n));
+            }
+            bail!("{} をコピーできませんでした：{}", name, e);
+        }
+    }
+    let mut moved: Vec<&str> = vec![];
+    let mut placed: Vec<&str> = vec![];
+    let result = (|| -> Result<()> {
+        for name in BINARIES {
+            if dst.join(name).exists() {
+                std::fs::rename(dst.join(name), old_name(name)).map_err(|e| anyhow::anyhow!("{} を入れ替えられませんでした：{}", name, e))?;
+                moved.push(name);
+            }
+            std::fs::rename(new_name(name), dst.join(name)).map_err(|e| anyhow::anyhow!("{} を置けませんでした：{}", name, e))?;
+            placed.push(name);
+        }
+        Ok(())
+    })();
+    if let Err(e) = result {
+        for name in placed {
+            let _ = std::fs::remove_file(dst.join(name));
+        }
+        for name in moved {
+            let _ = std::fs::rename(old_name(name), dst.join(name));
+        }
+        for n in BINARIES {
+            let _ = std::fs::remove_file(new_name(n));
+        }
+        return Err(e.context("前の版のままにしました"));
+    }
+    remove_old_binaries(dst);
+    Ok(())
+}
+
+/// Old programs renamed aside by an update; one still running stays until the next time.
+fn remove_old_binaries(dst: &std::path::Path) {
+    let Ok(rd) = std::fs::read_dir(dst) else { return };
+    for e in rd.flatten() {
+        let n = e.file_name().to_string_lossy().to_string();
+        if BINARIES.iter().any(|b| n.starts_with(&format!("{}.old-", b))) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
 }
 
 const BINARIES: [&str; 3] = ["ahub.exe", "ahubd.exe", "ahub-ui.exe"];
 
 fn install() -> Result<()> {
+    // The text lives here, not in install.cmd: cmd misreads a batch file with UTF-8 text after
+    // `chcp 65001` on some PCs, while this program writes to the console in UTF-16.
+    println!("Alt Hub をインストールします。");
+    println!("公式の G HUB が動いていると、Alt Hub は機器に書き込みません。先に G HUB を終了してください。");
+    println!();
     let here = std::env::current_exe()?;
     let src_dir = here.parent().ok_or_else(|| anyhow::anyhow!("実行ファイルの場所が分かりません"))?;
     let dst = bin_dir();
@@ -804,13 +942,19 @@ fn install() -> Result<()> {
         }
         println!("常駐をいったん止めました");
     }
+    let ui_open = running_here("ahub-ui.exe");
     std::fs::create_dir_all(&dst)?;
-    for name in BINARIES {
-        std::fs::copy(src_dir.join(name), dst.join(name))?;
+    if let Err(e) = replace_binaries(src_dir, &dst) {
+        // Nothing changed: the old resident comes back.
+        if was_running {
+            let _ = alt_hub::win::autostart::start_resident(&dst.join("ahubd.exe"));
+        }
+        return Err(e);
     }
-    let path = paths::config_file();
-    if !path.exists() && !config::backup_path(&path).exists() {
-        config::save(&path, &config::starter())?;
+    // The first settings, under the same lock as every other edit.
+    // A settings file that cannot be read is not a reason to leave the resident stopped.
+    if let Err(e) = config::edit(&paths::config_file(), |_| Ok(())) {
+        println!("（設定ファイルを確かめられませんでした：{:#}）", e);
     }
     use alt_hub::win::autostart as a;
     // With the administrator task, its copy in Program Files is updated too (one prompt) and
@@ -826,7 +970,11 @@ fn install() -> Result<()> {
     let menu = a::add_start_menu(&dst.join("ahub-ui.exe"))?;
     if admin {
         println!("管理者として動かす設定のため、{} も新しくします（確認が出ます）", a::admin_dir()?.display());
-        if let Err(e) = a::run_elevated(&dst.join("ahub.exe"), &format!("admin-apply on \"{}\"", dst.display())) {
+        // The program the user started goes behind the prompt (not the copy in the user's
+        // folder), with the SHA-256 of the resident it brought, checked after placing it.
+        let hash = a::file_sha256(&src_dir.join("ahubd.exe"))?;
+        let tool = a::file_sha256(&here)?;
+        if let Err(e) = a::run_elevated(&here, &format!("admin-apply on \"{}\" {} {}", dst.display(), hash, tool)) {
             // Declined: the task and its old copy are still there; start that one again.
             let _ = a::start_resident(&dst.join("ahubd.exe"));
             return Err(e.context("管理者として動かす分は前の版のままです"));
@@ -841,10 +989,15 @@ fn install() -> Result<()> {
     }
     println!("スタートメニュー：{}", menu.display());
     println!("常駐を起動しました。設定はスタートメニューの「Alt Hub」か、トレイのアイコンから開けます");
+    if ui_open {
+        println!("設定画面は前の版のまま開いています。閉じてから開き直してください");
+    }
     Ok(())
 }
 
 fn uninstall() -> Result<()> {
+    println!("Alt Hub をアンインストールします。設定とバックアップは残ります。");
+    println!();
     let dst = bin_dir();
     if ahubd_running() {
         stop_resident()?;
@@ -854,7 +1007,7 @@ fn uninstall() -> Result<()> {
     }
     // The administrator task first: if it cannot go, nothing else is removed (retry later).
     if alt_hub::win::autostart::admin_enabled()? {
-        let me = std::env::current_exe()?;
+        let me = alt_hub::win::autostart::elevation_program(&std::env::current_exe()?);
         alt_hub::win::autostart::run_elevated(&me, "admin-apply off")
             .map_err(|e| anyhow::anyhow!("管理者として起動するタスクを外せないため、アンインストールをやめました：{:#}", e))?;
         println!("管理者として起動するタスクを外しました");
@@ -1170,7 +1323,8 @@ fn config_cmd(sub: Option<&str>) -> Result<()> {
             if path.exists() || config::backup_path(&path).exists() {
                 bail!("{} はすでにあります。上書きしません", path.display());
             }
-            config::save(&path, &config::starter())?;
+            // Created under the edit lock: a first save by the window meanwhile is kept.
+            config::edit(&path, |_| Ok(()))?;
             println!("作成しました: {}", path.display());
             println!("アプリは `ahub register <id>` で、前面のウィンドウから登録できます");
         }
@@ -1251,10 +1405,14 @@ fn autostart(sub: Option<&str>) -> Result<()> {
                 }
             }
             let r = if on {
-                a::run_elevated(&bin.join("ahub.exe"), &format!("admin-apply on \"{}\"", bin.display())).and_then(|_| a::disable().map(|_| ()))
+                let prog = a::elevation_program(&bin.join("ahub.exe"));
+                a::file_sha256(&bin.join("ahubd.exe"))
+                    .and_then(|h| Ok((h, a::file_sha256(&prog)?)))
+                    .and_then(|(h, t)| a::run_elevated(&prog, &format!("admin-apply on \"{}\" {} {}", bin.display(), h, t)))
+                    .and_then(|_| a::disable().map(|_| ()))
             } else if a::admin_enabled()? {
                 // The shortcut first: if removing the task fails, logon still starts the resident.
-                a::enable(&exe).and_then(|_| a::run_elevated(&bin.join("ahub.exe"), "admin-apply off"))
+                a::enable(&exe).and_then(|_| a::run_elevated(&a::elevation_program(&bin.join("ahub.exe")), "admin-apply off"))
             } else {
                 a::enable(&exe).map(|_| ())
             };
@@ -1331,10 +1489,7 @@ fn raw(args: &[String]) -> Result<()> {
         bail!("ahub raw で変えられるのはライトだけです（本体プロファイルは ahub onboard を使ってください）");
     }
     if !read {
-        let writers = alt_hub::win::ghub::report().writers();
-        if !writers.is_empty() && !args.iter().any(|a| a == "--allow-ghub") {
-            bail!("G HUB（{}）が動いているため書き込みません", writers.join("、"));
-        }
+        cli_ghub_guard(args)?;
     }
     let o = dev::open(sel)?;
     o.authorize()?;

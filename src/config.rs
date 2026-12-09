@@ -1035,7 +1035,7 @@ impl FileLock {
     pub fn acquire(path: &Path) -> Result<Self> {
         use std::os::windows::fs::OpenOptionsExt;
         if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
+            crate::paths::create_dir(dir)?;
         }
         // Resolve the real location so different spellings of one file share one lock.
         let dir = path.parent().map(|d| d.canonicalize().unwrap_or_else(|_| d.to_path_buf())).unwrap_or_default();
@@ -1091,7 +1091,7 @@ impl FileLock {
         s.push(".lock");
         let lock = PathBuf::from(s);
         if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
+            crate::paths::create_dir(dir)?;
         }
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
@@ -1138,8 +1138,11 @@ pub fn revision(cfg: &Config) -> String {
 /// If no config exists yet, starts from [`starter`]. An unreadable config is never replaced.
 pub fn edit<R>(path: &Path, f: impl FnOnce(&mut Config) -> Result<R>) -> Result<R> {
     let _lock = EditLock::acquire(path)?;
+    let existed = path.exists();
+    let mut repaired = false;
     let mut cfg = if path.exists() || backup_path(path).exists() {
         let l = load(path)?;
+        repaired = l.warning.is_some();
         if let Some(w) = &l.warning {
             // The broken file is kept as profiles.json.broken-* by save().
             eprintln!("注意: {}。直前版をもとに変更し、壊れたファイルは .broken- を付けて残します", w);
@@ -1148,8 +1151,12 @@ pub fn edit<R>(path: &Path, f: impl FnOnce(&mut Config) -> Result<R>) -> Result<
     } else {
         starter()
     };
+    let before = cfg.clone();
     let r = f(&mut cfg)?;
-    save(path, &cfg)?;
+    // Nothing changed: no save, so the backup of the previous version is kept.
+    if !existed || repaired || cfg != before {
+        save(path, &cfg)?;
+    }
     Ok(r)
 }
 
@@ -1166,11 +1173,14 @@ pub fn save(path: &Path, cfg: &Config) -> Result<()> {
         );
     }
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
+        crate::paths::create_dir(dir)?;
     }
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(format!(".{}.tmp", std::process::id()));
     let tmp = PathBuf::from(tmp);
+    for p in [&tmp, &path.to_path_buf(), &backup_path(path)] {
+        crate::paths::check_write(p)?;
+    }
     let text = serde_json::to_string_pretty(cfg)? + "\n";
     std::fs::write(&tmp, text)?;
     // Round-trip check before replacing anything.
@@ -1179,7 +1189,16 @@ pub fn save(path: &Path, cfg: &Config) -> Result<()> {
         return Err(e);
     }
     if read_valid(path).is_ok() {
-        std::fs::copy(path, backup_path(path))?;
+        // Through a temporary copy, so a crash part-way never leaves a half-written backup.
+        let mut bak_tmp = backup_path(path).into_os_string();
+        bak_tmp.push(format!(".{}.tmp", std::process::id()));
+        let bak_tmp = PathBuf::from(bak_tmp);
+        crate::paths::check_write(&bak_tmp)?;
+        std::fs::copy(path, &bak_tmp)?;
+        if let Err(e) = std::fs::rename(&bak_tmp, backup_path(path)) {
+            let _ = std::fs::remove_file(&bak_tmp);
+            return Err(e.into());
+        }
     } else if path.exists() {
         // Keep a broken (e.g. hand-edited) file instead of silently replacing it.
         let secs = std::time::SystemTime::now()
@@ -1188,6 +1207,7 @@ pub fn save(path: &Path, cfg: &Config) -> Result<()> {
             .unwrap_or(0);
         let mut keep = path.as_os_str().to_owned();
         keep.push(format!(".broken-{}", secs));
+        crate::paths::check_write(&PathBuf::from(&keep))?;
         std::fs::copy(path, PathBuf::from(keep))?;
     }
     if let Err(e) = std::fs::rename(&tmp, path) {

@@ -41,6 +41,20 @@ impl GHubReport {
     }
 }
 
+/// G HUB processes that may write, for the check right before a write. The process list can
+/// never be empty (Windows itself runs), so an empty one means it could not be read: then
+/// nobody can tell whether G HUB runs, and the answer is an error.
+pub fn writers_checked() -> Result<Vec<String>, String> {
+    let list = super::foreground::processes();
+    if list.is_empty() {
+        return Err("動いているプログラムの一覧を読めないため、G HUB が動いていないか確かめられません。書き込みません".into());
+    }
+    let mut w: Vec<String> = list.into_iter().map(|(_, n)| n).filter(|n| WRITER_PROCESSES.contains(&n.to_lowercase().as_str())).collect();
+    w.sort();
+    w.dedup();
+    Ok(w)
+}
+
 pub fn running_processes() -> Vec<(u32, String)> {
     let mut v: Vec<_> = super::foreground::processes()
         .into_iter()

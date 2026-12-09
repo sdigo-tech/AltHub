@@ -2,7 +2,9 @@
 //! profile to devices, serialized and always converging to the latest request.
 //!
 //! - Onboard-profile devices (e.g. G502 HERO): select the pre-saved onboard slot. No flash
-//!   writes on profile switches (spec: 揮発設定または事前保存済みスロットの切替を優先).
+//!   writes on profile switches (spec: 揮発設定または事前保存済みスロットの切替を優先), except
+//!   for profiles that keep their own copy of a slot shared with another profile: that copy is
+//!   written once the profile has stayed in front for SHARED_SLOT_SETTLE.
 //! - G-key devices (e.g. G813): G keys are diverted to the PC only while the active profile has
 //!   PC-side actions for them; presses run the action after re-checking the foreground app.
 //! - Protected daily devices are never contacted at all (protect.rs, hidpp.rs).
@@ -45,6 +47,8 @@ pub enum Cmd {
 
 #[derive(Default)]
 pub struct Shared {
+    /// The engine thread stopped on a panic (logged in crash.log); the resident restarts.
+    pub crashed: bool,
     pub statuses: Vec<DeviceStatus>,
     pub log: Vec<String>,
     pub applied_generation: u64,
@@ -74,8 +78,9 @@ struct Dev {
     has_rgb: bool,
     /// A lighting request failed part-way: the device state is not known.
     light_unsure: bool,
-    /// Failed writes per kept copy (by contents), so a failing write is not repeated forever.
-    stored_failures: std::collections::HashMap<Vec<u8>, u32>,
+    /// Contents last written to (or found in) each onboard slot by this resident, so a switch
+    /// to a shared slot that already holds them is not delayed.
+    slot_known: std::collections::HashMap<u16, Vec<u8>>,
     /// Effect indexes of the lighting clusters, read once.
     light_clusters: Option<Vec<super::lighting::Cluster>>,
     light_api: super::lighting::Api,
@@ -157,6 +162,28 @@ impl Dev {
         self.gkey_enabled = false;
         self.gkey_mask = 0;
     }
+}
+
+/// A profile whose onboard slot it shares with another profile, with other contents, is
+/// written into the slot only once it has stayed in front this long. Flipping between two
+/// apps (Alt+Tab) then does not rewrite the device's flash on every flip.
+const SHARED_SLOT_SETTLE: Duration = Duration::from_secs(2);
+
+/// A shared-slot write waiting for [`SHARED_SLOT_SETTLE`].
+#[derive(Debug)]
+struct Deferred;
+impl std::fmt::Display for Deferred {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("このプロファイルが 2 秒続いたら書き込みます")
+    }
+}
+impl std::error::Error for Deferred {}
+
+/// Another profile keeps different contents for the same onboard slot of this unit.
+fn slot_shared(cfg: &Config, unit: &str, slot: u16, data: &[u8]) -> bool {
+    cfg.profiles.iter().filter_map(|p| p.devices.get(unit)).any(|d| {
+        d.onboard_slot == Some(slot) && d.stored.as_deref().and_then(|h| onboard::from_hex(h).ok()).is_some_and(|x| x != data)
+    })
 }
 
 /// Battery readings come from the device's own events; asking is the fallback this often.
@@ -287,7 +314,7 @@ pub fn mark_keymap_live(unit: &str, live: bool) -> std::io::Result<()> {
     if !changed {
         return Ok(());
     }
-    std::fs::create_dir_all(crate::paths::home())?;
+    crate::paths::create_dir(&crate::paths::home())?;
     if set.is_empty() {
         return match std::fs::remove_file(keymap_file()) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
@@ -295,6 +322,8 @@ pub fn mark_keymap_live(unit: &str, live: bool) -> std::io::Result<()> {
         };
     }
     let tmp = keymap_file().with_extension("tmp");
+    crate::paths::check_write(&tmp)?;
+    crate::paths::check_write(&keymap_file())?;
     std::fs::write(&tmp, serde_json::to_string(&set).unwrap_or_default())?;
     std::fs::rename(&tmp, keymap_file())
 }
@@ -310,7 +339,7 @@ fn load_diverted() -> BTreeSet<String> {
 /// Persist the set of diverted units (temp file + rename). Errors are returned: without a
 /// record a crash could leave keys diverted, so diverting must not proceed on failure.
 fn save_diverted(set: &BTreeSet<String>) -> std::io::Result<()> {
-    std::fs::create_dir_all(crate::paths::home())?;
+    crate::paths::create_dir(&crate::paths::home())?;
     let path = diverted_file();
     if set.is_empty() {
         return match std::fs::remove_file(&path) {
@@ -319,6 +348,8 @@ fn save_diverted(set: &BTreeSet<String>) -> std::io::Result<()> {
         };
     }
     let tmp = path.with_extension("json.tmp");
+    crate::paths::check_write(&tmp)?;
+    crate::paths::check_write(&path)?;
     std::fs::write(&tmp, serde_json::to_string(set).unwrap_or_default())?;
     std::fs::rename(&tmp, &path)
 }
@@ -331,7 +362,8 @@ pub fn spawn(notify: impl Fn() + Send + 'static) -> (Sender<Cmd>, Arc<Mutex<Shar
         .name("ahub-engine".into())
         .spawn(move || {
             super::com_init();
-            Worker {
+            let crash_flag = s2.clone();
+            let worker = Worker {
                 shared: s2,
                 notify: Box::new(notify),
                 devs: vec![],
@@ -349,8 +381,17 @@ pub fn spawn(notify: impl Fn() + Send + 'static) -> (Sender<Cmd>, Arc<Mutex<Shar
                 clock: Instant::now(),
                 battery_at: Instant::now(),
                 battery_read_at: Instant::now(),
+                profile_since: None,
+                stored_failures: Default::default(),
+            };
+            // A panic unwinds to here: the handles close, and the resident sees the flag and
+            // starts again (its start repairs diverted G keys and live key assignments).
+            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || worker.run(rx))).is_err() {
+                match crash_flag.lock() {
+                    Ok(mut s) => s.crashed = true,
+                    Err(p) => p.into_inner().crashed = true,
+                }
             }
-            .run(rx)
         })
         .expect("engine thread");
     (tx, shared)
@@ -385,6 +426,11 @@ struct Worker {
     battery_at: Instant,
     /// Next battery reading asked for (events bring the rest).
     battery_read_at: Instant,
+    /// The profile in front and since when (for shared onboard slots).
+    profile_since: Option<(String, Instant)>,
+    /// Failed flash writes per unit and copy. Kept across rescans (a USB change elsewhere must
+    /// not start writing a failing copy again); a new copy or a restart starts over.
+    stored_failures: std::collections::HashMap<(String, Vec<u8>), u32>,
 }
 
 impl Worker {
@@ -611,7 +657,7 @@ impl Worker {
                     light_api,
                     led_saved: None,
                     light_unsure: false,
-                    stored_failures: Default::default(),
+                    slot_known: Default::default(),
                     light_clusters: None,
                     light_zones: None,
                     has_perkey,
@@ -836,6 +882,11 @@ impl Worker {
             super::macros::stop_and_wait();
             self.macro_profile = profile_now;
         }
+        if self.profile_since.as_ref().map(|p| &p.0) != Some(&desired.profile_id) {
+            self.profile_since = Some((desired.profile_id.clone(), Instant::now()));
+        }
+        let settle_at = self.profile_since.as_ref().map(|p| p.1 + SHARED_SLOT_SETTLE).unwrap_or_else(Instant::now);
+        let mut deferred = false;
         if desired.suspended.is_some() {
             let _ = self.release("書込み停止", false);
         }
@@ -977,15 +1028,20 @@ impl Worker {
                     let kept = kept_sectors(&desired.config, &unit);
                     let put = match stored {
                         // Three failed writes of the same copy: stop writing flash until it changes.
-                        Ok(Some(data)) if d.stored_failures.get(&data).is_some_and(|n| *n >= 3) => {
-                            Err(onboard_dev::Settled("PC に保存した中身の書き込みに 3 回失敗したため止めています。中身を保存し直すか、機器を挿し直してください".into()).into())
+                        Ok(Some(data)) if self.stored_failures.get(&(unit.clone(), data.clone())).is_some_and(|n| *n >= 3) => {
+                            Err(onboard_dev::Settled("PC に保存した中身の書き込みに 3 回失敗したため止めています。中身を保存し直すか、Alt Hub を終了して起動し直してください".into()).into())
+                        }
+                        Ok(Some(data)) if Instant::now() < settle_at && slot_shared(&desired.config, &unit, slot, &data) && !slot_holds(d, slot, &data) => {
+                            deferred = true;
+                            Err(Deferred.into())
                         }
                         Ok(Some(data)) => {
                             let r = put_stored(d, slot, &data, &kept);
                             match &r {
-                                Err(e) if e.downcast_ref::<onboard_dev::WriteFailed>().is_some() => *d.stored_failures.entry(data).or_default() += 1,
+                                Err(e) if e.downcast_ref::<onboard_dev::WriteFailed>().is_some() => *self.stored_failures.entry((unit.clone(), data)).or_default() += 1,
                                 Ok(_) => {
-                                    d.stored_failures.remove(&data);
+                                    self.stored_failures.remove(&(unit.clone(), data.clone()));
+                                    d.slot_known.insert(slot, data);
                                 }
                                 Err(_) => {}
                             }
@@ -1020,6 +1076,9 @@ impl Worker {
                                 logs.push(format!("{}：本体プロファイル {} に切り替え、読み戻して確かめました", d.name(), slot));
                             }
                             parts.push(format!("本体プロファイル {}", slot));
+                        }
+                        Err(e) if e.downcast_ref::<Deferred>().is_some() => {
+                            parts.push(format!("本体プロファイル {}：{}", slot, e));
                         }
                         Err(e) if e.downcast_ref::<onboard_dev::Settled>().is_some() => {
                             // A settings problem: shown, not retried.
@@ -1265,6 +1324,10 @@ impl Worker {
             self.retry_delay = Duration::from_secs(3);
             None
         };
+        // A shared slot waits for the profile to settle, then this apply runs again.
+        if deferred {
+            self.retry_at = Some(self.retry_at.map_or(settle_at, |t| t.min(settle_at)));
+        }
         let ms = t0.elapsed().as_secs_f64() * 1000.0;
         if let Ok(mut s) = self.shared.lock() {
             s.statuses = statuses;
@@ -1301,6 +1364,10 @@ impl Worker {
             // Give the device a moment after waking before asking.
             BatteryEvent::Woke => {
                 self.log(format!("{}：起きたので電池を読みます", name));
+                // An apply that failed while it slept is tried again now, not after the back-off.
+                if self.retry_at.is_some() {
+                    self.retry_at = Some(Instant::now() + Duration::from_millis(500));
+                }
                 self.battery_read_at = self.battery_read_at.min(Instant::now() + Duration::from_millis(500));
             }
             BatteryEvent::Level(percent, charging) => {
@@ -1800,6 +1867,19 @@ fn kept_sectors(cfg: &Config, unit: &str) -> Vec<Vec<u8>> {
     cfg.profiles.iter().filter_map(|p| p.devices.get(unit)?.stored.as_deref()).filter_map(|h| onboard::from_hex(h).ok()).collect()
 }
 
+/// Whether `slot` already holds `data`: only asked when this resident last saw it there (the
+/// settings window may have changed it since, so the device is read to be sure).
+fn slot_holds(d: &mut Dev, slot: u16, data: &[u8]) -> bool {
+    if d.slot_known.get(&slot).map(Vec::as_slice) != Some(data) {
+        return false;
+    }
+    let same = d.ensure_open().ok().and_then(|o| onboard_dev::slot_contents(o, slot).ok()).is_some_and(|c| c == data);
+    if !same {
+        d.slot_known.remove(&slot);
+    }
+    same
+}
+
 fn put_stored(d: &mut Dev, slot: u16, data: &[u8], kept: &[Vec<u8>]) -> anyhow::Result<bool> {
     let o = d.ensure_open()?;
     onboard_dev::put_stored_profile(o, slot, data, |cur| kept.iter().any(|k| k == cur))
@@ -1960,6 +2040,35 @@ mod tests {
         assert_eq!(fallback_vks(&Binding::Consumer { usage: 0xE9 }), vec![0xAF]); // volume up
         assert!(fallback_vks(&Binding::Special { code: 0x0D }).is_empty());
         assert!(fallback_vks(&Binding::Macro { page: 0, offset: 0 }).is_empty());
+    }
+
+    #[test]
+    fn shared_slot_needs_other_contents() {
+        let dev = |slot: u16, hex: &str| DeviceSettings {
+            onboard_slot: Some(slot),
+            stored: Some(hex.into()),
+            lighting: None,
+            brightness: None,
+            actuation: None,
+            rapid_trigger: None,
+            actuation_keys: Default::default(),
+            rapid_trigger_keys: Default::default(),
+            keymap: Default::default(),
+            gkeys: Default::default(),
+            guards: Default::default(),
+        };
+        let mut c = starter();
+        c.profiles[0].devices.insert("U1".into(), dev(2, "AB"));
+        let mut game = c.profiles[0].clone();
+        game.id = "game".into();
+        game.default = false;
+        game.devices.insert("U1".into(), dev(2, "CD"));
+        c.profiles.push(game);
+        assert!(slot_shared(&c, "U1", 2, &[0xAB]));
+        assert!(!slot_shared(&c, "U1", 3, &[0xAB]));
+        // The same contents in both: nothing to rewrite.
+        c.profiles[1].devices.insert("U1".into(), dev(2, "AB"));
+        assert!(!slot_shared(&c, "U1", 2, &[0xAB]));
     }
 
     #[test]

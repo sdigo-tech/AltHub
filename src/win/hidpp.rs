@@ -529,11 +529,40 @@ impl Channel {
 /// Named mutex shared by ahub, ahubd and ahub-ui for the duration of one request/reply.
 struct TransactionLock(windows::Win32::Foundation::HANDLE);
 
+/// Who may use the transaction lock: the resident may run as administrator while the settings
+/// window and the command line do not. With the default rights an administrator's lock could
+/// not be opened by them (a request would fail while the resident holds it), so the lock is
+/// open to signed-in users at medium integrity. None if the rights cannot be built (the
+/// defaults are used then).
+fn shared_mutex_attributes() -> Option<windows::Win32::Security::SECURITY_ATTRIBUTES> {
+    use windows::Win32::Security::Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1};
+    use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
+    // Built once and kept for the life of the process.
+    static SD: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    let sd = *SD.get_or_init(|| unsafe {
+        let mut sd = PSECURITY_DESCRIPTOR::default();
+        // Authenticated users: synchronize + modify state (0x00100001); label: medium, no write up.
+        match ConvertStringSecurityDescriptorToSecurityDescriptorW(windows::core::w!("D:(A;;0x00100001;;;AU)(A;;GA;;;BA)(A;;GA;;;SY)S:(ML;;NW;;;ME)"), SDDL_REVISION_1, &mut sd, None) {
+            Ok(()) => sd.0 as usize,
+            Err(_) => 0,
+        }
+    });
+    (sd != 0).then(|| SECURITY_ATTRIBUTES {
+        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: sd as *mut _,
+        bInheritHandle: false.into(),
+    })
+}
+
 impl TransactionLock {
     fn acquire() -> Result<Self, CallError> {
-        use windows::Win32::System::Threading::{CreateMutexW, WaitForSingleObject};
+        use windows::Win32::System::Threading::{CreateMutexExW, WaitForSingleObject};
         unsafe {
-            let h = CreateMutexW(None, false, windows::core::w!("Local\\AltHub.hidpp"))
+            let sa = shared_mutex_attributes();
+            // Ask only for the rights the lock grants (synchronize + modify state): opening an
+            // existing mutex with CreateMutexW asks for all rights, which the lock refuses to
+            // ordinary users.
+            let h = CreateMutexExW(sa.as_ref().map(|s| s as *const _), windows::core::w!("Local\\AltHub.hidpp"), 0, 0x0010_0001)
                 .map_err(|e| CallError::Io(e.message().to_string()))?;
             let r = WaitForSingleObject(h, 3000);
             // WAIT_OBJECT_0 (0) or WAIT_ABANDONED (0x80): we own it.
@@ -776,6 +805,16 @@ pub fn open(api: &hidapi::HidApi, path: &std::ffi::CStr, usb_pid: u16, timeout: 
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn transaction_lock_opens_again_while_held() {
+        // The second open finds the mutex existing: it must ask only for the rights it grants.
+        let a = TransactionLock::acquire().expect("first");
+        let b = TransactionLock::acquire().expect("second (same thread, nested)");
+        drop(b);
+        drop(a);
+    }
+
     use super::*;
 
     #[test]

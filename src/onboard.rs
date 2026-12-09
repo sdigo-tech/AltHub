@@ -69,7 +69,9 @@ pub enum Binding {
     /// Logitech special function (DPI cycle, profile switch, G-shift...).
     Special { code: u8 },
     /// Macro stored in onboard memory.
-    Macro { page: u8, offset: u8 },
+    /// `offset` keeps both bytes after the page, so a binding we do not change is written back
+    /// exactly as read.
+    Macro { page: u8, offset: u16 },
     Disabled,
     Unknown { raw: [u8; 4] },
 }
@@ -85,7 +87,7 @@ impl Binding {
             },
             0x90 => Binding::Special { code: b[1] },
             // Type 0x00 is a macro reference (all zero = macro at page 0, not "disabled").
-            0x00 => Binding::Macro { page: b[1], offset: b[3] },
+            0x00 => Binding::Macro { page: b[1], offset: u16::from_be_bytes([b[2], b[3]]) },
             0xFF => Binding::Disabled,
             _ => Binding::Unknown { raw: b },
         }
@@ -106,7 +108,10 @@ impl Binding {
             Binding::Special { code } => [0x90, code, 0x00, 0x00],
             Binding::Disabled => [0xFF, 0xFF, 0xFF, 0xFF],
             // A macro in onboard memory: [00, sector, offset (BE u16)].
-            Binding::Macro { page, offset } => [0x00, page, 0x00, offset],
+            Binding::Macro { page, offset } => {
+                let o = offset.to_be_bytes();
+                [0x00, page, o[0], o[1]]
+            }
             Binding::Unknown { .. } => return None,
         })
     }
@@ -723,6 +728,9 @@ mod tests {
         assert_eq!(Binding::decode([0, 0, 0, 0]), Binding::Macro { page: 0, offset: 0 });
         // A macro in sector 6 at its start, as G HUB and Deadband point at one.
         assert_eq!(Binding::Macro { page: 6, offset: 0 }.encode(), Some([0x00, 0x06, 0x00, 0x00]));
+        // Both bytes after the page come back as they were.
+        assert_eq!(Binding::decode([0x00, 0x06, 0x01, 0x20]), Binding::Macro { page: 6, offset: 0x0120 });
+        assert_eq!(Binding::Macro { page: 6, offset: 0x0120 }.encode(), Some([0x00, 0x06, 0x01, 0x20]));
     }
 
     #[test]

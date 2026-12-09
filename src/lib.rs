@@ -4,6 +4,7 @@
 //! [`protect`]: the user's daily devices are never written to (docs/spec.md).
 
 pub mod config;
+pub mod crash;
 pub mod guard;
 pub mod keymap;
 pub mod keys;
@@ -12,6 +13,7 @@ pub mod paths;
 pub mod protect;
 pub mod resolve;
 pub mod status;
+pub mod update;
 
 #[cfg(windows)]
 pub mod win;

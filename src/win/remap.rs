@@ -209,8 +209,9 @@ fn report(s: &str) {
     }
 }
 
+/// Send every event, also after one fails (a release that is skipped would leave a key down).
 fn send_all(events: &[(u16, bool)]) -> bool {
-    events.iter().all(|&(vk, up)| send(vk, up))
+    events.iter().fold(true, |ok, &(vk, up)| send(vk, up) && ok)
 }
 
 /// Use these swaps (physical key -> keys held instead) and key actions from now on (both
@@ -387,7 +388,14 @@ unsafe extern "system" fn proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRE
         if k.flags.0 & LLKHF_INJECTED.0 == 0 {
             let up = k.flags.0 & LLKHF_UP.0 != 0;
             let vk = crate::keys::same_key(k.vkCode);
-            let out = lock(&STATE).event(vk, up);
+            let (out, combo, repeat) = {
+                let mut st = lock(&STATE);
+                // Whether the swap is a combination is taken from the table, not from the
+                // events (a key another swap holds is not sent again, a repeat sends one key).
+                let combo = !up && matches!(st.table.get(&vk), Some(Target::Hold(keys)) if keys.len() > 1);
+                let repeat = st.held.contains_key(&vk);
+                (st.event(vk, up), combo, repeat)
+            };
             match out {
                 Out::Pass => {}
                 Out::Swallow => return LRESULT(1),
@@ -400,13 +408,27 @@ unsafe extern "system" fn proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRE
                     return LRESULT(1);
                 }
                 Out::Send(events) => {
-                    if send_all(&events) || up {
+                    // As administrator, a combination (more than one key pressed, e.g. Win+R)
+                    // goes to an administrator app only if the user allowed it, like a macro:
+                    // the settings file can be changed with the user's rights. A single key
+                    // swap still goes everywhere.
+                    let refused = combo && super::actions::elevated() && super::foreground::input_refused_in_front();
+                    if refused {
+                        // Forget the press and let the physical key through. On a first press
+                        // nothing was sent (no releases); on a repeat (the window in front
+                        // changed while held) the keys sent earlier are let go.
+                        let undo = lock(&STATE).undo_press(vk);
+                        if repeat {
+                            send_all(&undo);
+                        }
+                    } else if send_all(&events) || up {
                         return LRESULT(1);
+                    } else {
+                        // Injection was refused (e.g. an administrator window in front): rather
+                        // than losing the key, let the physical press through.
+                        let undo = lock(&STATE).undo_press(vk);
+                        send_all(&undo);
                     }
-                    // Injection was refused (e.g. an administrator window in front): rather
-                    // than losing the key, let the physical press through.
-                    let undo = lock(&STATE).undo_press(vk);
-                    send_all(&undo);
                 }
             }
         }
