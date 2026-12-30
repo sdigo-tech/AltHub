@@ -107,6 +107,10 @@ cargo build --release
 - [logirgb](https://github.com/mevdschee/logirgb)：古い照明の機能 ColorLedEffects の値の並び
 - [OpenRGB](https://gitlab.com/CalcProgrammer1/OpenRGB)・[OpenLogi](https://openlogi.org/)：キーごとの照明・キーの無効化
 
+## 応援する
+
+Alt Hub は無料で使えます。気に入ったら、[Ko-fi](https://ko-fi.com/sdigo) で応援してもらえるとうれしいです。応援してもしなくても、使える機能は変わりません。
+
 ## ライセンス
 
 [PolyForm Noncommercial License 1.0.0](LICENSE.md) です。個人や非営利の目的なら、使う・改造する・人に配ることができます。配るときはライセンスと著作権表示を付けてください。**商用での利用はできません。**

@@ -109,6 +109,10 @@ The facts about how the devices communicate come from these public sources. No c
 - [logirgb](https://github.com/mevdschee/logirgb): parameter layout of the older lighting feature (ColorLedEffects)
 - [OpenRGB](https://gitlab.com/CalcProgrammer1/OpenRGB) and [OpenLogi](https://openlogi.org/): per-key lighting and disabling keys
 
+## Support
+
+Alt Hub is free. If you like it, you can support it on [Ko-fi](https://ko-fi.com/sdigo). Every feature works the same whether you do or not.
+
 ## License
 
 [PolyForm Noncommercial License 1.0.0](LICENSE.md). You may use, modify and share it for personal and other noncommercial purposes; copies you share must carry the license and the copyright notice. **Commercial use is not allowed.**
